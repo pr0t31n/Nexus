@@ -1,7 +1,7 @@
 /* Nexus v2.1 — Network Fabric System
    Palette engine + complete UI stylesheet */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+/* Google Fonts @import removed: render-blocking external dep that leaks every page load and stalls under Brave Shields / offline. font-family stacks below fall back to the system UI font (Inter if locally installed). */
 
 /* ═══════════════════════════════════════════════════════════════════════════
    PALETTE ENGINE — 5 named themes, each with dark (default) + light mode
