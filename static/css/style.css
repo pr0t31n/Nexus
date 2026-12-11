@@ -3038,3 +3038,43 @@ a:hover { color: var(--accent-hover); }
   border-radius: 10px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, .4);
 }
+
+/* ── Status badges (Dispatch / Enrollment) ──────────────────────────────────
+   dispatch.js and enrollment.js emit <span class="nx-badge nx-badge--*"> for
+   enrolment / connection / job status, but none of these were defined, so they
+   rendered as plaintext. */
+.nx-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--fg-1);
+  background: var(--bg-2);
+  white-space: nowrap;
+}
+.nx-badge--success { color: var(--success); border-color: var(--success); background: rgba(92, 184, 92, 0.12); }
+.nx-badge--warn    { color: var(--warning); border-color: var(--warning); background: rgba(200, 162, 60, 0.12); }
+.nx-badge--danger  { color: #e08b82;        border-color: var(--danger);  background: rgba(192, 57, 43, 0.12); }
+.nx-badge--muted   { color: var(--fg-2);    border-color: var(--border);  background: var(--bg-3); }
+
+/* ── Native <select> styling (.form-select) ─────────────────────────────────
+   arsenal.html uses <select class="form-select"> with no base class, so it fell
+   back to an unstyled browser control. Match the themed form inputs. */
+.form-select {
+  padding: 7px 10px;
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg-0);
+  font-size: 0.88rem;
+  font-family: inherit;
+}
+.form-select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+
+/* lane-dot colour modifiers used by dispatch.js (base .lane-dot is defined) */
+.lane-dot--up   { background: var(--online); }
+.lane-dot--down { background: var(--offline); }

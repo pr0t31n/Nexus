@@ -859,7 +859,7 @@
   function _onActivity() {
     _lastActivity = Date.now();
     var overlay = _$('sessionTimeoutOverlay');
-    if (overlay && overlay.classList.contains('visible')) return;
+    if (overlay && overlay.classList.contains('show')) return;
     _resetSessionTimer();
   }
 
@@ -871,7 +871,7 @@
 
   function _showTimeoutWarning() {
     var overlay = _$('sessionTimeoutOverlay');
-    if (overlay) overlay.classList.add('visible');
+    if (overlay) overlay.classList.add('show');
     var remaining = SESSION_EXPIRE_S;
     _updateCountdown(remaining);
     _countdownTimer = setInterval(function () {
@@ -896,7 +896,7 @@
   function _sessionContinue() {
     clearInterval(_countdownTimer);
     var overlay = _$('sessionTimeoutOverlay');
-    if (overlay) overlay.classList.remove('visible');
+    if (overlay) overlay.classList.remove('show');
     _json('/api/session_ping', { method: 'POST' });
     _resetSessionTimer();
   }
