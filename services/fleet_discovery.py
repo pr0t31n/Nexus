@@ -120,6 +120,13 @@ class FleetDiscovery:
             log.exception("Full scan failed")
         finally:
             self._scan_running = False
+            # Sweep any node left with no address and no tools (e.g. a ghost a
+            # prior build created, or a member dropped by a role filter) so the
+            # fleet view stays free of duplicates.
+            try:
+                mdb.prune_orphan_nodes()
+            except Exception:
+                log.exception("prune_orphan_nodes failed")
             if self.on_scan_complete:
                 try:
                     self.on_scan_complete()
@@ -230,11 +237,22 @@ class FleetDiscovery:
                         pass
 
             for ip, tool_id, port, proto, has_api, is_custom, svc_dict in hits:
-                hostname = local_hostname if ip in local_ips else self._resolve_hostname(ip)
-                nid = mdb.upsert_fleet_node(
-                    hostname, ip_primary=ip, status="online",
-                    last_seen=datetime.now(timezone.utc).isoformat(),
-                )
+                # If a node already owns this IP (e.g. SSH discovery resolved it
+                # to a real hostname on another fabric), attach to it rather than
+                # minting a second node keyed by the bare IP.
+                existing = mdb.get_node_id_by_address(ip)
+                if existing:
+                    nid = existing
+                    mdb.update_fleet_node(
+                        nid, status="online",
+                        last_seen=datetime.now(timezone.utc).isoformat(),
+                    )
+                else:
+                    hostname = local_hostname if ip in local_ips else self._resolve_hostname(ip)
+                    nid = mdb.upsert_fleet_node(
+                        hostname, ip_primary=ip, status="online",
+                        last_seen=datetime.now(timezone.utc).isoformat(),
+                    )
                 mdb.upsert_node_address(nid, fab_id, ip, lane_status="up")
                 extra = {}
                 if is_custom and svc_dict.get("_integration") == "api_poll":

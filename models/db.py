@@ -909,6 +909,17 @@ def delete_fleet_node(node_id: int) -> bool:
     return True
 
 
+def get_node_id_by_address(address: str) -> int | None:
+    """Return the id of the fleet node that already owns this address on any
+    fabric, or None. Lets discovery attach to the existing node instead of
+    minting a duplicate keyed by a bare IP or a provider-supplied member name."""
+    row = get_conn().execute(
+        "SELECT node_id FROM node_network_addresses WHERE address = ? LIMIT 1",
+        (address,),
+    ).fetchone()
+    return row["node_id"] if row else None
+
+
 def get_fleet_node_by_hostname(hostname: str) -> dict | None:
     row = get_conn().execute(
         "SELECT * FROM fleet_nodes WHERE hostname = ?", (hostname,)

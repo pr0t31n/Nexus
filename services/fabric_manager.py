@@ -309,8 +309,12 @@ class FabricManager:
             (fabric_id, address),
         ).fetchone()
         if row:
+            # Refresh the MATCHED node by id. Never upsert_fleet_node(hostname,…)
+            # here: the discovered hostname is often a bare IP or a provider
+            # member name ("Olive") that differs from the node's real name, so
+            # that call would mint a duplicate ghost instead of updating it.
             nid = row["node_id"]
-            mdb.upsert_fleet_node(hostname, ip_primary=address, status="online",
+            mdb.update_fleet_node(nid, status="online",
                                   last_seen=datetime.now(timezone.utc).isoformat())
             mdb.upsert_node_address(nid, fabric_id, address, lane_status="up")
             return nid
@@ -323,6 +327,8 @@ class FabricManager:
         ).fetchone()
         if row:
             nid = row["node_id"]
+            mdb.update_fleet_node(nid, status="online",
+                                  last_seen=datetime.now(timezone.utc).isoformat())
             mdb.upsert_node_address(nid, fabric_id, address, lane_status="up")
             return nid
 
@@ -333,7 +339,7 @@ class FabricManager:
             ).fetchone()
             if row:
                 nid = row["id"]
-                mdb.upsert_fleet_node(hostname, ip_primary=address, status="online",
+                mdb.update_fleet_node(nid, status="online",
                                       last_seen=datetime.now(timezone.utc).isoformat())
                 mdb.upsert_node_address(nid, fabric_id, address, lane_status="up")
                 return nid

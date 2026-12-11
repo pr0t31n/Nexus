@@ -25,12 +25,9 @@ class ZeroTierAdapter(FabricAdapter):
          "required": False, "hint": "ZeroTier Central API token (optional)", "secret": True},
         {"name": "local_token",   "type": "password", "label": "Local Auth Token",
          "required": False, "hint": "From /var/lib/zerotier-one/authtoken.secret", "secret": True},
-        {"name": "role_tag_name", "type": "text",     "label": "Role tag name",
-         "required": False, "hint": "ZeroTier Central tag to filter on (default: role)",
-         "default": "role", "secret": False},
         {"name": "role_filter",   "type": "text",     "label": "Limit to role(s)",
-         "required": False, "hint": "Only include members with these role values, e.g. fleet "
-         "(comma-separated; names or numbers). Blank = every member.",
+         "required": False, "hint": "Only include members with these 'role' tag values, e.g. "
+         "fleet or fleet,c2 (names or numbers). Blank = every member.",
          "default": "", "secret": False},
     ]
 
@@ -200,7 +197,13 @@ class ZeroTierAdapter(FabricAdapter):
             r = _req.get(f"{_CENTRAL_API}/network/{nid}",
                           headers={"Authorization": f"token {api_token}"}, timeout=_TIMEOUT)
             if r.status_code == 200:
-                for t in (r.json().get("config", {}).get("tags") or []):
+                net = r.json()
+                # Names + enums live in the top-level tagsByName map; the raw
+                # config.tags list carries only ids (name/enums are null there).
+                t = (net.get("tagsByName") or {}).get(tag_name)
+                if t:
+                    return t.get("id"), (t.get("enums") or {})
+                for t in (net.get("config", {}).get("tags") or []):
                     if t.get("name") == tag_name:
                         return t.get("id"), (t.get("enums") or {})
         except Exception:
