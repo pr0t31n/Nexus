@@ -287,9 +287,12 @@ def login():
 @app.route("/logout")
 def logout():
     user = session.get("username", "unknown")
+    # Invalidate the session FIRST — logout must always succeed even if the
+    # (now best-effort) audit write fails. Previously audit ran first, so a
+    # locked-DB 500 aborted before session.clear() and left the user logged in.
+    session.clear()
     mdb.audit("logout", "User logged out", username=user,
               ip=request.remote_addr or "")
-    session.clear()
     return redirect(url_for("login"))
 
 

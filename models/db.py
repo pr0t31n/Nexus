@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+
+log = logging.getLogger("nexus.db")
 
 _DB_PATH: Path | None = None
 _local = threading.local()
@@ -450,17 +453,24 @@ def audit(action: str, detail: str = "", username: str = "system", ip: str = "",
           *, event_type: str = "", severity: str = "info",
           resource_type: str = "", resource_id: str = "",
           user_agent: str = "", hostname: str = "", details_json: str = "") -> None:
-    conn = get_conn()
-    conn.execute(
-        "INSERT INTO audit_log "
-        "(ts, username, action, detail, ip, event_type, severity, "
-        " resource_type, resource_id, actor_user_agent, actor_hostname, details_json) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (_now(), username, action, detail, ip,
-         event_type, severity, resource_type, resource_id,
-         user_agent, hostname, details_json),
-    )
-    conn.commit()
+    # Audit logging is best-effort observability — it must NEVER raise into the
+    # caller's request. A failed audit write (e.g. a transient "database is
+    # locked") previously 500'd login/logout/password-change *after* or *before*
+    # the real action, leaving the user half-logged-in. Swallow + log instead.
+    try:
+        conn = get_conn()
+        conn.execute(
+            "INSERT INTO audit_log "
+            "(ts, username, action, detail, ip, event_type, severity, "
+            " resource_type, resource_id, actor_user_agent, actor_hostname, details_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (_now(), username, action, detail, ip,
+             event_type, severity, resource_type, resource_id,
+             user_agent, hostname, details_json),
+        )
+        conn.commit()
+    except Exception:
+        log.warning("audit write failed (action=%s) — continuing", action, exc_info=True)
 
 
 def get_audit_log(limit: int = 200, offset: int = 0) -> list[dict]:
