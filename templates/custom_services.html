@@ -22,12 +22,12 @@
       <input type="hidden" id="svcEditId" value="">
 
       <div class="form-row">
-        <label>Service ID <small>(lowercase, hyphens, 1-63 chars)</small></label>
-        <input class="form-input" id="svcSid" placeholder="e.g. nessus">
+        <label>Service Name</label>
+        <input class="form-input" id="svcName" placeholder="e.g. Nessus">
       </div>
       <div class="form-row">
-        <label>Display Name</label>
-        <input class="form-input" id="svcName" placeholder="e.g. Nessus">
+        <label>Service ID <small>(optional — auto-generated from the name)</small></label>
+        <input class="form-input" id="svcSid" placeholder="auto from name, e.g. nessus">
       </div>
       <div class="form-row-inline">
         <div class="form-row">
@@ -327,9 +327,14 @@ const CS = (function(){
 
   function save(){
     const editId = document.getElementById('svcEditId').value;
+    const nm = document.getElementById('svcName').value.trim();
+    let sid = document.getElementById('svcSid').value.trim().toLowerCase();
+    // Name + port is all that's required: derive the Service ID from the name
+    // when the user leaves it blank (the server disambiguates collisions).
+    if(!sid && nm){ sid = nm.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,63); }
     const data = {
-      service_id: document.getElementById('svcSid').value.trim(),
-      name: document.getElementById('svcName').value.trim(),
+      service_id: sid,
+      name: nm,
       port: parseInt(document.getElementById('svcPort').value,10),
       proto: document.getElementById('svcProto').value,
       description: document.getElementById('svcDesc').value.trim(),

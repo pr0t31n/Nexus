@@ -110,10 +110,21 @@ def api_create():
     port = data.get("port")
     integration = str(data.get("integration", "tcp_only")).strip()
 
-    if not service_id or not _SID_RE.match(service_id):
-        return jsonify({"ok": False, "error": "service_id must be lowercase alphanumeric + hyphens, 1-63 chars"}), 400
     if not name:
         return jsonify({"ok": False, "error": "name is required"}), 400
+
+    # Service ID is optional: when omitted, derive a slug from the display name
+    # (and disambiguate on collision) so a caller only needs a name and a port.
+    if not service_id:
+        base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:63] or "service"
+        service_id, n = base, 2
+        while mdb.get_custom_service_by_sid(service_id):
+            suffix = f"-{n}"
+            service_id = base[: 63 - len(suffix)] + suffix
+            n += 1
+
+    if not service_id or not _SID_RE.match(service_id):
+        return jsonify({"ok": False, "error": "service_id must be lowercase alphanumeric + hyphens, 1-63 chars"}), 400
     try:
         port = int(port)
         if port < 1 or port > 65535:
