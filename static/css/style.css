@@ -528,8 +528,17 @@ a:hover { color: var(--accent-hover); }
 
 .fleet-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  /* Cap at 3 wide so the expanded detail table has room (no "VERSI ON" /
+     "crucibl e" column wrapping). minmax(0,1fr) lets a track shrink below its
+     content so a long cell can't blow the grid out. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
+  /* Size each card to its own content: expanding one card grows only that
+     card, instead of stretching its row-siblings into tall empty cards. */
+  align-items: start;
+}
+@media (max-width: 1280px) {
+  .fleet-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* Node card (rendered by JS, these are the structural classes) */
@@ -3020,7 +3029,7 @@ a:hover { color: var(--accent-hover); }
    honours the card width. */
 .node-detail .tbl { width: 100%; }
 .node-detail .tbl td,
-.node-detail .tbl th { white-space: normal; overflow-wrap: anywhere; }
+.node-detail .tbl th { white-space: normal; overflow-wrap: break-word; }
 
 /* ── Modal panel: .modal-card alias ─────────────────────────────────────────
    custom_services.html (and other modals) use <div class="modal-card">, but the

@@ -304,13 +304,23 @@
       detail = _renderNodeDetail(node);
     }
 
+    // Prefer a real hostname for the title. Discovery sets hostname == the IP
+    // when it couldn't learn a real name, which rendered a redundant "IP  IP".
+    // Show "hostname  IP" only when a real hostname exists; otherwise the IP
+    // once. (A real hostname is also what lets the same host on two fabrics
+    // collapse into a single node/card.)
+    var ipPrimary = node.ip_primary || '';
+    var rawName = node.display_name || node.hostname || ipPrimary;
+    var hasRealName = rawName && rawName !== ipPrimary;
+    var titleName = hasRealName ? rawName : ipPrimary;
+
     return (
       '<div class="node-card' + (expanded ? ' node-expanded' : '') + '" data-node-id="' + node.id + '">' +
         '<div class="node-card-header" data-node-id="' + node.id + '">' +
           '<div class="node-card-left">' +
             _statusDot(node.status) +
-            '<strong class="node-hostname">' + _esc(node.display_name || node.hostname) + '</strong>' +
-            '<span class="node-ip">' + _esc(node.ip_primary) + '</span>' +
+            '<strong class="node-hostname">' + _esc(titleName) + '</strong>' +
+            (hasRealName ? '<span class="node-ip">' + _esc(ipPrimary) + '</span>' : '') +
             _osBadge(node.os_family) +
             roleBadge +
           '</div>' +
@@ -682,7 +692,12 @@
     var title = _$('wizardTitle');
     if (title) title.textContent = 'Add Network — Choose Type';
     var next = _$('wizardNext');
-    if (next) { next.textContent = 'Next'; next.disabled = true; }
+    // Restore the Next handler. _renderWizardStep3 reassigns next.onclick to a
+    // close/back handler, which shadows the inline onclick="NX.wizardNext()".
+    // Without this reset, a second run of the wizard (after one network was
+    // added) would fire the stale "Done -> close" handler on Next, so the modal
+    // just closed instead of advancing to step 2.
+    if (next) { next.textContent = 'Next'; next.disabled = true; next.onclick = function () { _wizardNext(); }; }
 
     var body = _$('wizardBody');
     if (!body) return;
