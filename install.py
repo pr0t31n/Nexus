@@ -24,7 +24,7 @@ W  = "\033[0m"
 APP_NAME     = "Nexus"
 APP_DIR      = Path("/opt/pr0t31n/Nexus")
 SERVICE_NAME = "pr0t31n-nexus"
-APP_PORT     = 6000
+APP_PORT     = 6060
 
 SYSTEMD_UNIT = Path(f"/etc/systemd/system/{SERVICE_NAME}.service")
 LAUNCHD_PLIST = Path(f"/Library/LaunchDaemons/com.pr0t31n.nexus.plist")

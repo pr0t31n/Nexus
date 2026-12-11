@@ -4,7 +4,7 @@ Nexus v2.6.0 — Network Fabric System
 Fleet management hub for the pr0t31n toolkit. Discovers and manages
 tool instances across any network topology — VPN, overlay, cloud, or LAN.
 Custom services support for third-party tool monitoring.
-Runs on port 6000.
+Runs on port 6060.
 """
 from __future__ import annotations
 

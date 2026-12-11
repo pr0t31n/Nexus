@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 NEXUS_DIR = Path(__file__).parent.resolve()
-NEXUS_PORT = 6000
+NEXUS_PORT = 6060
 BROKER_PORT = 5401
 
 # Tool registry — services Nexus discovers on the fleet.
@@ -15,7 +15,7 @@ TOOL_REGISTRY = [
      "desc": "Hardware Assessment",         "status_api": True,  "icon": "chip"},
     {"id": "quiver",     "name": "Quiver",     "port": 5200, "proto": "https",
      "desc": "Pentest Hardware Manager",    "status_api": False, "icon": "quiver"},
-    {"id": "nexus",      "name": "Nexus",      "port": 6000, "proto": "https",
+    {"id": "nexus",      "name": "Nexus",      "port": 6060, "proto": "https",
      "desc": "Fleet Management Hub",        "status_api": True,  "icon": "nexus"},
     {"id": "polaris",    "name": "Polaris",    "port": 5900, "proto": "https",
      "desc": "Tunnel Manager",              "status_api": True,  "icon": "tunnel"},
