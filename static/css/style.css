@@ -3078,3 +3078,36 @@ a:hover { color: var(--accent-hover); }
 /* lane-dot colour modifiers used by dispatch.js (base .lane-dot is defined) */
 .lane-dot--up   { background: var(--online); }
 .lane-dot--down { background: var(--offline); }
+
+/* ── Toasts (global failure surfacing) ──────────────────────────────────────
+   nexus.js shows a toast for any uncaught promise rejection so fetch failures
+   are visible instead of silent. */
+#nx-toast-host {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 360px;
+  pointer-events: none;
+}
+.nx-toast {
+  pointer-events: auto;
+  padding: 10px 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  color: var(--fg-0);
+  font-size: 0.85rem;
+  line-height: 1.4;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .4);
+  opacity: 1;
+  transform: translateX(0);
+  transition: opacity .35s, transform .35s;
+}
+.nx-toast--error { border-left-color: var(--danger); }
+.nx-toast--success { border-left-color: var(--success); }
+.nx-toast--out { opacity: 0; transform: translateX(12px); }

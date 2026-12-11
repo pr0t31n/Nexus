@@ -49,8 +49,48 @@
       o.headers['Content-Type'] = 'application/json';
       o.body = JSON.stringify(opts.body);
     }
-    return fetch(url, o).then(function (r) { return r.json(); });
+    return fetch(url, o).then(function (r) {
+      if (r.status === 401) { window.location.href = '/login'; throw new Error('Session expired'); }
+      return r.text().then(function (text) {
+        var data = {};
+        if (text) {
+          try { data = JSON.parse(text); }
+          catch (e) { throw new Error('HTTP ' + r.status + ' — non-JSON response from ' + url); }
+        }
+        if (!r.ok) throw new Error((data && data.error) ? data.error : ('HTTP ' + r.status + ' — ' + url));
+        return data;
+      });
+    });
   }
+
+  // ── Toast + global failure surfacing ──────────────────────────────────────
+  // Previously many fetch chains had no .catch(), so a failed request (or a
+  // throw inside a .then) silently did nothing — the class of bug behind the
+  // dead "Add Network" button. Surface every uncaught rejection as a toast so
+  // failures are visible instead of silent, app-wide and regardless of caller.
+  function _toast(msg, kind) {
+    var host = _$('nx-toast-host');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'nx-toast-host';
+      document.body.appendChild(host);
+    }
+    var el = document.createElement('div');
+    el.className = 'nx-toast' + (kind ? ' nx-toast--' + kind : '');
+    el.textContent = String(msg);
+    host.appendChild(el);
+    setTimeout(function () { el.classList.add('nx-toast--out'); }, 4000);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 4400);
+  }
+  window.addEventListener('unhandledrejection', function (e) {
+    var reason = e && e.reason;
+    console.error('Unhandled promise rejection:', reason);
+    var msg = (reason && reason.message) ? reason.message : String(reason);
+    if (msg && msg !== 'Session expired') _toast(msg, 'error');
+  });
+  window.addEventListener('error', function (e) {
+    if (e && e.message && e.filename) console.error('Uncaught error:', e.message, e.filename + ':' + e.lineno);
+  });
 
   function _relTime(iso) {
     if (!iso) return 'never';
@@ -932,6 +972,7 @@
   // ── Public API ─────────────────────────────────────────────────────
 
   window.NX = {
+    toast:              _toast,
     triggerScan:        _triggerScan,
     saveSettings:       _saveSettings,
     loadSettings:       _loadSettings,

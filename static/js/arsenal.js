@@ -33,7 +33,18 @@
       o.headers['Content-Type'] = 'application/json';
       o.body = JSON.stringify(opts.body);
     }
-    return fetch(url, o).then(function (r) { return r.json(); });
+    return fetch(url, o).then(function (r) {
+      if (r.status === 401) { window.location.href = '/login'; throw new Error('Session expired'); }
+      return r.text().then(function (text) {
+        var data = {};
+        if (text) {
+          try { data = JSON.parse(text); }
+          catch (e) { throw new Error('HTTP ' + r.status + ' — non-JSON response from ' + url); }
+        }
+        if (!r.ok) throw new Error((data && data.error) ? data.error : ('HTTP ' + r.status + ' — ' + url));
+        return data;
+      });
+    });
   }
 
   function _relTime(iso) {
