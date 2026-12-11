@@ -2867,3 +2867,111 @@ a:hover { color: var(--accent-hover); }
   .stat-row { gap: 8px; }
   .stat-card { min-width: 0; }
 }
+
+/* ── Auth pages (login / change-password) ───────────────────────────────────
+   These .auth-* rules were referenced by templates/login.html and
+   change_password.html but missing from the stylesheet, leaving the auth
+   pages unstyled (raw form on a themed background). */
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  background: radial-gradient(circle at 50% -10%, var(--bg-2), var(--bg-0) 70%);
+}
+.auth-card {
+  width: 100%;
+  max-width: 360px;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 2.5rem 2rem;
+  box-shadow: 0 10px 40px rgba(0,0,0,.4);
+}
+.auth-logo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .2rem;
+  color: var(--accent);
+  margin-bottom: 1.75rem;
+}
+.auth-logo svg { width: 64px; height: 64px; }
+.auth-logo-title {
+  margin-top: .5rem;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: .3em;
+  color: var(--fg-0);
+}
+.auth-logo-sub {
+  font-size: .7rem;
+  letter-spacing: .35em;
+  color: var(--fg-2);
+}
+.auth-heading {
+  margin: 0 0 1.25rem;
+  text-align: center;
+  color: var(--fg-0);
+  font-size: 1rem;
+  letter-spacing: .15em;
+}
+.auth-hint {
+  margin: -0.5rem 0 1.25rem;
+  text-align: center;
+  color: var(--fg-1);
+  font-size: .8rem;
+  line-height: 1.4;
+}
+.auth-alert {
+  margin-bottom: 1.25rem;
+  padding: .6rem .8rem;
+  background: rgba(192,57,43,.12);
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  color: #e08b82;
+  font-size: .8rem;
+  text-align: center;
+}
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+  margin-bottom: 1.1rem;
+}
+.auth-field label {
+  font-size: .7rem;
+  letter-spacing: .15em;
+  color: var(--fg-1);
+}
+.auth-field input {
+  padding: .65rem .75rem;
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg-0);
+  font-size: .9rem;
+  font-family: inherit;
+  transition: border-color .15s, box-shadow .15s;
+}
+.auth-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.auth-submit {
+  width: 100%;
+  margin-top: .5rem;
+  padding: .7rem;
+  background: var(--accent);
+  border: none;
+  border-radius: 6px;
+  color: var(--accent-text);
+  font-size: .85rem;
+  font-weight: 600;
+  letter-spacing: .15em;
+  cursor: pointer;
+  transition: background .15s;
+}
+.auth-submit:hover { background: var(--accent-hover); }
