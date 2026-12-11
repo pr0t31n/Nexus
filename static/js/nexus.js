@@ -615,10 +615,20 @@
     _wizardStep = 1;
     _wizardSelectedType = '';
     _wizardConfig = {};
+    // Show the modal first, so a later render error can't leave the button
+    // looking dead (previously .add('show') ran AFTER _renderWizardStep1(), so
+    // any throw there — or a rejected fetch with no .catch — silently aborted
+    // and the modal never appeared).
+    var modal = _$('fabricWizard');
+    if (modal) modal.classList.add('show');
     _json('/api/fabric-types').then(function (d) {
       _wizardTypes = d.types || [];
       _renderWizardStep1();
-      _$('fabricWizard').classList.add('show');
+    }).catch(function (err) {
+      console.error('Add Network: failed to load fabric types', err);
+      var body = _$('wizardBody');
+      if (body) body.innerHTML =
+        '<p class="text-muted">Failed to load network types: ' + _esc(String(err)) + '</p>';
     });
   }
 
