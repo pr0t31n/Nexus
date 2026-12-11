@@ -423,5 +423,9 @@ class FabricManager:
                 fab["health_detail"] = json.loads(fab.get("health_detail") or "{}")
             except (json.JSONDecodeError, TypeError):
                 fab["health_detail"] = {}
+            # node_count drives the NETWORKS sidebar badge; the fleet_update
+            # payload reaches the sidebar through here, so compute it here too
+            # (previously only /api/fabrics set it, leaving the sidebar at 0).
+            fab["node_count"] = mdb.get_fabric_node_count(fab["id"])
             fab.pop("config", None)
         return fabrics

@@ -216,6 +216,58 @@ def api_fabric_toggle(fabric_id: int):
 # Fabric types (for Add Network wizard step 1)
 # ---------------------------------------------------------------------------
 
+@fabrics_bp.route("/api/local-interfaces")
+def api_local_interfaces():
+    """Local network interfaces on the Nexus host (name + current IPv4), for the
+    Direct-LAN wizard. Cross-platform (macOS + Linux) via psutil; honest empty
+    list if psutil is unavailable."""
+    return jsonify({"interfaces": _list_local_interfaces()})
+
+
+def _list_local_interfaces() -> list[dict]:
+    try:
+        import socket as _sock
+        import psutil
+    except Exception:
+        return []
+    try:
+        stats = psutil.net_if_stats()
+        addrs = psutil.net_if_addrs()
+    except Exception:
+        return []
+    af_link = getattr(psutil, "AF_LINK", None)
+    out = []
+    for name, addr_list in addrs.items():
+        if name == "lo" or name.startswith("lo"):
+            continue  # loopback (lo / lo0)
+        st = stats.get(name)
+        if st is not None and not st.isup:
+            continue  # skip down interfaces
+        ip = ""
+        cidr = ""
+        has_mac = False
+        for a in addr_list:
+            if a.family == _sock.AF_INET and a.address and not a.address.startswith("127."):
+                if not ip:
+                    ip = a.address
+                    if getattr(a, "netmask", None):
+                        try:
+                            cidr = str(ipaddress.ip_network(f"{a.address}/{a.netmask}", strict=False))
+                        except ValueError:
+                            cidr = ""
+            elif af_link is not None and a.family == af_link and a.address \
+                    and a.address not in ("", "00:00:00:00:00:00"):
+                has_mac = True
+        # Show interfaces that carry an IPv4 or are a real hardware NIC (has a
+        # MAC) — a plugged-in NIC without an IP yet is still selectable. Drops
+        # the point-to-point tunnel noise (utunN etc. with neither).
+        if ip or has_mac:
+            out.append({"name": name, "ip": ip, "cidr": cidr})
+    # Interfaces that actually have an IPv4 first, then alphabetical.
+    out.sort(key=lambda d: (d["ip"] == "", d["name"]))
+    return out
+
+
 @fabrics_bp.route("/api/fabric-types")
 def api_fabric_types():
     fm = current_app.config.get("fabric_manager")

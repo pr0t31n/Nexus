@@ -15,8 +15,9 @@ class DirectLanAdapter(FabricAdapter):
     DISPLAY_NAME = "Direct LAN"
     CATEGORY = "direct"
     FIELDS = [
-        {"name": "interface", "type": "text", "label": "Interface",
-         "required": True, "hint": "e.g. eth0", "default": "", "secret": False},
+        {"name": "interface", "type": "select", "dynamic": "interfaces", "label": "Interface",
+         "required": True, "hint": "Local interface this LAN is reached on",
+         "default": "", "secret": False},
         {"name": "subnets", "type": "text", "label": "Subnets",
          "required": True, "hint": "CIDR, one per line", "default": "", "secret": False},
         {"name": "gateway", "type": "text", "label": "Gateway",

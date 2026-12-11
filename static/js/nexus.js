@@ -795,10 +795,20 @@
       var req = fd.required ? '<span class="wizard-req">*</span>' : '';
       var inputType = fd.secret ? 'password' : (fd.type === 'number' ? 'number' : 'text');
 
-      if (fd.type === 'select' && fd.options) {
-        html += '<div class="wizard-field"><label>' + _esc(fd.label) + ' ' + req + '</label><select class="form-input wizard-input" data-field="' + _esc(fd.name) + '" style="width:100%">';
-        for (var o = 0; o < fd.options.length; o++) {
-          html += '<option value="' + _esc(fd.options[o]) + '">' + _esc(fd.options[o]) + '</option>';
+      if (fd.type === 'select') {
+        var dynAttr = fd.dynamic ? ' data-dynamic="' + _esc(fd.dynamic) + '"' : '';
+        html += '<div class="wizard-field"><label>' + _esc(fd.label) + ' ' + req + '</label>' +
+          '<select class="form-input wizard-input" data-field="' + _esc(fd.name) + '"' + dynAttr + ' style="width:100%">';
+        if (fd.dynamic) {
+          html += '<option value="">Loading…</option>';
+        } else {
+          var opts = fd.options || [];
+          for (var o = 0; o < opts.length; o++) {
+            var ov = opts[o], oval, olab;
+            if (ov && typeof ov === 'object') { oval = ov.value; olab = ov.label || ov.value; }
+            else { oval = ov; olab = ov; }
+            html += '<option value="' + _esc(oval) + '">' + _esc(olab) + '</option>';
+          }
         }
         html += '</select></div>';
       } else if (fd.type === 'textarea') {
@@ -815,6 +825,31 @@
     }
     html += '</div>';
     body.innerHTML = html;
+    _populateDynamicSelects(body);
+  }
+
+  // Fill any <select data-dynamic="..."> in the wizard from a live endpoint.
+  // Currently: "interfaces" -> the Nexus host's local interfaces (name + IP),
+  // for the Direct-LAN wizard.
+  function _populateDynamicSelects(body) {
+    var sels = body.querySelectorAll('select[data-dynamic="interfaces"]');
+    if (!sels.length) return;
+    _json('/api/local-interfaces').then(function (d) {
+      var ifaces = d.interfaces || [];
+      var opts = '';
+      for (var i = 0; i < ifaces.length; i++) {
+        var nm = ifaces[i].name || '';
+        var ip = ifaces[i].ip || '';
+        var label = ip ? (nm + ' — ' + ip) : (nm + ' (no IP)');
+        opts += '<option value="' + _esc(nm) + '">' + _esc(label) + '</option>';
+      }
+      if (!opts) opts = '<option value="">(no interfaces found)</option>';
+      for (var s = 0; s < sels.length; s++) sels[s].innerHTML = opts;
+    }).catch(function () {
+      for (var s = 0; s < sels.length; s++) {
+        sels[s].innerHTML = '<option value="">(failed to load interfaces)</option>';
+      }
+    });
   }
 
   function _renderWizardStep3(result) {
