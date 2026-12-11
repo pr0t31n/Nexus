@@ -369,6 +369,28 @@
     }
   }
 
+  // The address a service is reachable on. node.addresses arrives ordered by
+  // fabric priority (lowest priority number = most preferred), so walk it and
+  // take the first lane that's up; fall back to the top-priority address, then
+  // to ip_primary. This is what makes a service link resolve to the right IP
+  // per the priority assigned to each network.
+  function _bestAddr(node) {
+    var addrs = node.addresses || [];
+    for (var i = 0; i < addrs.length; i++) {
+      var s = (addrs[i].lane_status || '').toLowerCase();
+      if (s === 'up' || s === 'online' || s === 'reachable') return addrs[i].address;
+    }
+    if (addrs.length) return addrs[0].address;
+    return node.ip_primary || '';
+  }
+
+  // Build the clickable URL for a service on its best-reachable address.
+  function _toolUrl(node, tool) {
+    var ip = _bestAddr(node);
+    if (!ip || !tool.port) return '';
+    return (tool.proto || 'https') + '://' + ip + ':' + tool.port;
+  }
+
   function _renderNodeCard(node, expanded) {
     var tools = node.tools || [];
     var addrs = node.addresses || [];
@@ -378,11 +400,16 @@
       var tool = tools[t];
       var ver = tool.version ? ' v' + _esc(tool.version) : '';
       var scanCls = tool.scanning ? ' chip-scanning' : '';
-      toolChips +=
-        '<span class="chip chip-tool' + scanCls + '">' +
-          _statusDot(tool.status) +
-          _esc(tool.tool_name || tool.tool_id) + ver +
-        '</span>';
+      var tUrl = tool.status === 'online' ? _toolUrl(node, tool) : '';
+      var chipInner = _statusDot(tool.status) + _esc(tool.tool_name || tool.tool_id) + ver;
+      if (tUrl) {
+        toolChips +=
+          '<a class="chip chip-tool chip-link' + scanCls + '" href="' + _esc(tUrl) + '"' +
+            ' target="_blank" rel="noopener" title="Open ' + _esc(tUrl) + '"' +
+            ' onclick="event.stopPropagation()">' + chipInner + '</a>';
+      } else {
+        toolChips += '<span class="chip chip-tool' + scanCls + '">' + chipInner + '</span>';
+      }
     }
 
     // Fabric lane indicators
@@ -447,15 +474,19 @@
     var toolRows = '';
     for (var t = 0; t < tools.length; t++) {
       var tool = tools[t];
+      var tUrl = _toolUrl(node, tool);
+      var urlCell = tUrl
+        ? '<a href="' + _esc(tUrl) + '" target="_blank" rel="noopener">' + _esc(tUrl) + '</a>'
+        : _esc((tool.proto || 'https') + '://?:' + (tool.port || ''));
       toolRows +=
         '<tr>' +
           '<td>' + _statusDot(tool.status) + ' ' + _esc(tool.tool_name || tool.tool_id) + '</td>' +
           '<td>' + (tool.version ? _esc(tool.version) : '-') + '</td>' +
-          '<td>' + _esc(tool.proto || '') + '://' + _esc(node.ip_primary) + ':' + (tool.port || '') + '</td>' +
+          '<td>' + urlCell + '</td>' +
           '<td>' + _esc(tool.status) + (tool.scanning ? ' (scanning)' : '') + '</td>' +
           '<td>' +
-            (tool.status === 'online' && tool.proto
-              ? '<a href="' + _esc(tool.proto) + '://' + _esc(node.ip_primary) + ':' + tool.port + '" target="_blank" class="btn btn-xs btn-accent">Open</a>'
+            (tool.status === 'online' && tUrl
+              ? '<a href="' + _esc(tUrl) + '" target="_blank" rel="noopener" class="btn btn-xs btn-accent">Open</a>'
               : '') +
           '</td>' +
         '</tr>';

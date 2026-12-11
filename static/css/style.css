@@ -3219,3 +3219,7 @@ a:hover { color: var(--accent-hover); }
 .nx-toast--error { border-left-color: var(--danger); }
 .nx-toast--success { border-left-color: var(--success); }
 .nx-toast--out { opacity: 0; transform: translateX(12px); }
+
+/* Clickable service chip — opens the tool on its best-reachable address */
+.chip-link { cursor: pointer; text-decoration: none; transition: filter .12s, box-shadow .12s; }
+.chip-link:hover { filter: brightness(1.15); box-shadow: 0 0 0 1px var(--accent, #22c55e) inset; }
