@@ -8,6 +8,9 @@
   var _fleetData = { nodes: [], stats: {}, last_scan: null, fabrics: [] };
   var _expandedNode = null;
   var _statusFilter = '';
+  var _roleTab = '';          // '' until roles load; then the default role; '__all__' = every role
+  var _roleTabInit = false;
+  var _viewerNodeId = null;   // the node you are viewing from (/api/whoami); badged "You"
   var _fabricFilter = '';
   var _sessionTimer = null;
   var _countdownTimer = null;
@@ -199,8 +202,102 @@
     _updateStats();
     _updateLastScan();
     _updateBadge();
+    _renderRoleTabs();
     _renderGrid();
     _renderNetworksSidebar();
+  }
+
+  // ── Role tabs & classification ─────────────────────────────────────
+
+  function _roleList() { return _fleetData.roles || []; }
+
+  function _roleMeta(name) {
+    var rs = _roleList();
+    for (var i = 0; i < rs.length; i++) if (rs[i].name === name) return rs[i];
+    return { name: name, label: name, color: '#6b7280' };
+  }
+
+  function _defaultRoleName() {
+    var rs = _roleList();
+    for (var i = 0; i < rs.length; i++) if (rs[i].is_default) return rs[i].name;
+    return 'fleet';
+  }
+
+  function _renderRoleTabs() {
+    var wrap = _$('roleTabs');
+    if (!wrap) return;
+    var roles = _roleList();
+    if (!roles.length) { wrap.innerHTML = ''; return; }
+    if (!_roleTabInit) { _roleTab = _defaultRoleName(); _roleTabInit = true; }
+
+    var nodes = _fleetData.nodes || [];
+    var counts = {};
+    for (var i = 0; i < nodes.length; i++) {
+      var r = nodes[i].role || '';
+      counts[r] = (counts[r] || 0) + 1;
+    }
+
+    var html = '';
+    for (var t = 0; t < roles.length; t++) {
+      var ro = roles[t];
+      if (!ro.show_tab) continue;
+      var active = _roleTab === ro.name ? ' role-tab-active' : '';
+      html +=
+        '<button class="role-tab' + active + '" data-role="' + _esc(ro.name) + '" ' +
+          'style="--role-color:' + _esc(ro.color) + '">' +
+          '<span class="role-tab-dot"></span>' + _esc(ro.label) +
+          '<span class="role-tab-count">' + (counts[ro.name] || 0) + '</span>' +
+        '</button>';
+    }
+    var allActive = _roleTab === '__all__' ? ' role-tab-active' : '';
+    html +=
+      '<button class="role-tab' + allActive + '" data-role="__all__">All' +
+        '<span class="role-tab-count">' + nodes.length + '</span>' +
+      '</button>';
+    wrap.innerHTML = html;
+
+    var btns = wrap.querySelectorAll('.role-tab');
+    for (var b = 0; b < btns.length; b++) btns[b].addEventListener('click', _onRoleTabClick);
+  }
+
+  function _onRoleTabClick() {
+    _roleTab = this.getAttribute('data-role');
+    _renderRoleTabs();
+    _renderGrid();
+  }
+
+  function _roleBadges(node) {
+    var out = '';
+    if (node.role) {
+      var m = _roleMeta(node.role);
+      out += '<span class="badge badge-role" style="--role-color:' + _esc(m.color) + '" ' +
+             'title="role: ' + _esc(node.role) + ' (' + _esc(node.role_source || '') + ')">' +
+             _esc(m.label || node.role) + '</span>';
+    }
+    if (node.is_nexus_host) {
+      out += '<span class="badge badge-marker badge-host" title="This node runs Nexus">Nexus host</span>';
+    }
+    if (_viewerNodeId && node.id === _viewerNodeId) {
+      out += '<span class="badge badge-marker badge-you" title="You are viewing from this system">You</span>';
+    }
+    return out;
+  }
+
+  function _onRoleSelect(e) {
+    e.stopPropagation();
+    var id = parseInt(this.getAttribute('data-node-id'), 10);
+    var role = this.value;
+    _json('/api/fleet/nodes/' + id + '/role', { method: 'POST', body: { role: role } })
+      .then(function (r) { _toast('Role pinned: ' + (r.role || role), 'ok'); })
+      .catch(function (err) { _toast(err.message || 'Failed to set role', 'err'); });
+  }
+
+  function _onRoleAuto(e) {
+    e.stopPropagation();
+    var id = parseInt(this.getAttribute('data-node-id'), 10);
+    _json('/api/fleet/nodes/' + id + '/role', { method: 'POST', body: { auto: true } })
+      .then(function (r) { _toast('Role auto-derived: ' + (r.role || ''), 'ok'); })
+      .catch(function (err) { _toast(err.message || 'Failed', 'err'); });
   }
 
   function _updateStats() {
@@ -260,6 +357,16 @@
     for (var k = 0; k < installBtns.length; k++) {
       installBtns[k].addEventListener('click', _onInstallClick);
     }
+
+    var roleSelects = grid.querySelectorAll('.role-select');
+    for (var rsI = 0; rsI < roleSelects.length; rsI++) {
+      roleSelects[rsI].addEventListener('change', _onRoleSelect);
+      roleSelects[rsI].addEventListener('click', function (e) { e.stopPropagation(); });
+    }
+    var roleAutos = grid.querySelectorAll('.role-auto');
+    for (var raI = 0; raI < roleAutos.length; raI++) {
+      roleAutos[raI].addEventListener('click', _onRoleAuto);
+    }
   }
 
   function _renderNodeCard(node, expanded) {
@@ -293,11 +400,8 @@
       }
     }
 
-    // Role badge
-    var roleBadge = '';
-    if (node.role) {
-      roleBadge = '<span class="badge badge-role">' + _esc(node.role) + '</span>';
-    }
+    // Role badge + markers (Nexus host / You)
+    var roleBadge = _roleBadges(node);
 
     var detail = '';
     if (expanded) {
@@ -387,8 +491,30 @@
       }
     }
 
+    // Classification control
+    var roleOpts = '';
+    var rs = _roleList();
+    for (var ri = 0; ri < rs.length; ri++) {
+      var selAttr = rs[ri].name === node.role ? ' selected' : '';
+      roleOpts += '<option value="' + _esc(rs[ri].name) + '"' + selAttr + '>' + _esc(rs[ri].label) + '</option>';
+    }
+    var srcMap = {
+      manual: 'manual (pinned)', rule: 'matched a rule',
+      nexus_host: 'Nexus-host default', fabric: 'fabric default', 'default': 'global default'
+    };
+    var srcLabel = srcMap[node.role_source] || (node.role_source || 'default');
+    var classifHtml =
+      '<h4>Classification</h4>' +
+      '<div class="classif-row">' +
+        '<select class="role-select" data-node-id="' + node.id + '">' + roleOpts + '</select>' +
+        '<button class="btn btn-xs btn-muted role-auto" data-node-id="' + node.id + '">Auto</button>' +
+        '<span class="classif-source">source: ' + _esc(srcLabel) + '</span>' +
+        (node.is_nexus_host ? '<span class="classif-source">· Nexus host</span>' : '') +
+      '</div>';
+
     return (
       '<div class="node-detail">' +
+        classifHtml +
         '<h4>Tools</h4>' +
         '<table class="tbl">' +
           '<thead><tr><th>Tool</th><th>Version</th><th>Address</th><th>Status</th><th></th></tr></thead>' +
@@ -433,6 +559,9 @@
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i];
       if (_statusFilter && n.status !== _statusFilter) continue;
+
+      // Role tab
+      if (_roleTab && _roleTab !== '__all__' && (n.role || '') !== _roleTab) continue;
 
       // Fabric filter
       if (_fabricFilter) {
@@ -1018,6 +1147,11 @@
       _fleetData = d;
       _renderFleet();
     });
+
+    // Identify the system you're viewing from, to badge its card "You".
+    _json('/api/whoami').then(function (w) {
+      if (w && w.node_id) { _viewerNodeId = w.node_id; _renderGrid(); }
+    }).catch(function () {});
   }
 
   document.addEventListener('DOMContentLoaded', _init);
