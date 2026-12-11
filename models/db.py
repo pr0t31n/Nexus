@@ -1112,7 +1112,27 @@ def delete_fabric(fabric_id: int) -> bool:
     conn.execute("DELETE FROM node_network_addresses WHERE fabric_id = ?", (fabric_id,))
     conn.execute("DELETE FROM network_fabrics WHERE id = ?", (fabric_id,))
     conn.commit()
+    # Deleting a fabric removes its address rows but leaves the nodes behind.
+    # A node that discovery only ever reached through that fabric (e.g. a
+    # subnet/ping-sweep hit) is now unreachable and empty — prune it so the
+    # fleet view isn't flooded with orphans after a network is removed.
+    prune_orphan_nodes()
     return True
+
+
+def prune_orphan_nodes() -> int:
+    """Delete fleet nodes that have no network address AND no tool instance.
+    Such a node has no lane to reach it and nothing running on it — pure noise,
+    typically left over when the fabric that discovered it was removed. The
+    local Nexus host is unaffected because it carries its own tool instances."""
+    conn = get_conn()
+    cur = conn.execute(
+        "DELETE FROM fleet_nodes "
+        "WHERE id NOT IN (SELECT node_id FROM node_network_addresses) "
+        "AND id NOT IN (SELECT node_id FROM tool_instances)"
+    )
+    conn.commit()
+    return cur.rowcount
 
 
 def toggle_fabric(fabric_id: int, enabled: bool) -> bool:

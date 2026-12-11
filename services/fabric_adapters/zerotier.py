@@ -25,6 +25,13 @@ class ZeroTierAdapter(FabricAdapter):
          "required": False, "hint": "ZeroTier Central API token (optional)", "secret": True},
         {"name": "local_token",   "type": "password", "label": "Local Auth Token",
          "required": False, "hint": "From /var/lib/zerotier-one/authtoken.secret", "secret": True},
+        {"name": "role_tag_name", "type": "text",     "label": "Role tag name",
+         "required": False, "hint": "ZeroTier Central tag to filter on (default: role)",
+         "default": "role", "secret": False},
+        {"name": "role_filter",   "type": "text",     "label": "Limit to role(s)",
+         "required": False, "hint": "Only include members with these role values, e.g. fleet "
+         "(comma-separated; names or numbers). Blank = every member.",
+         "default": "", "secret": False},
     ]
 
     def get_dispatch_modes(self) -> list[str]:
@@ -61,7 +68,7 @@ class ZeroTierAdapter(FabricAdapter):
         nid = config.get("network_id", "")
         if not api_token or not nid:
             return self._discover_local(config)
-        return self._discover_central(api_token, nid)
+        return self._discover_central(api_token, nid, config)
 
     def check_health(self, config: dict) -> dict:
         api_token = config.get("api_token", "").strip()
@@ -126,13 +133,46 @@ class ZeroTierAdapter(FabricAdapter):
             pass
         return None
 
-    def _discover_central(self, api_token: str, nid: str) -> list[dict]:
+    def _discover_central(self, api_token: str, nid: str, config: dict | None = None) -> list[dict]:
         members = self._fetch_central_members(api_token, nid)
         if not members:
             return []
+        config = config or {}
+
+        # Optional role filtering. ZeroTier Central assigns each member tags —
+        # a list of [tagId, value] pairs — and the network defines named enums
+        # for each tag (e.g. a "role" tag with fleet=1, admin=2). If the fabric
+        # names a role to keep, resolve the tag's id + enum map from the network
+        # and drop any member that doesn't carry a matching value. If the tag
+        # can't be resolved (bad name, API error, no matching enum), we fail
+        # OPEN — include everyone — rather than silently hiding the whole fleet.
+        role_filter = (config.get("role_filter") or "").strip()
+        role_tag_name = (config.get("role_tag_name") or "role").strip() or "role"
+        tag_id = None
+        target_vals: set[int] = set()
+        val_to_name: dict[int, str] = {}
+        if role_filter:
+            tag_id, enums = self._resolve_role_tag(api_token, nid, role_tag_name)
+            val_to_name = {v: k for k, v in (enums or {}).items()}
+            for part in role_filter.replace(",", " ").split():
+                if part in enums:
+                    target_vals.add(enums[part])
+                elif part.lstrip("-").isdigit():
+                    target_vals.add(int(part))
+        filtering = bool(role_filter) and tag_id is not None and bool(target_vals)
+
         nodes = []
         for m in members:
             cfg = m.get("config", {})
+            # Member tags are [[tagId, value], ...]; find this member's value
+            # for the role tag, if any.
+            role_val = None
+            for t in cfg.get("tags", []) or []:
+                if isinstance(t, (list, tuple)) and len(t) >= 2 and t[0] == tag_id:
+                    role_val = t[1]
+                    break
+            if filtering and role_val not in target_vals:
+                continue
             addrs = cfg.get("ipAssignments", [])
             ip = addrs[0] if addrs else ""
             if not ip:
@@ -146,9 +186,26 @@ class ZeroTierAdapter(FabricAdapter):
                     "online": m.get("online", False),
                     "authorized": cfg.get("authorized", False),
                     "addresses": addrs,
+                    "role": val_to_name.get(role_val, role_val) if role_val is not None else "",
                 },
             })
         return nodes
+
+    @staticmethod
+    def _resolve_role_tag(api_token: str, nid: str, tag_name: str):
+        """Look up a ZeroTier Central network tag by name. Returns
+        (tag_id, enums) where enums maps value-name -> int, or (None, {}) if the
+        network can't be read or has no tag by that name."""
+        try:
+            r = _req.get(f"{_CENTRAL_API}/network/{nid}",
+                          headers={"Authorization": f"token {api_token}"}, timeout=_TIMEOUT)
+            if r.status_code == 200:
+                for t in (r.json().get("config", {}).get("tags") or []):
+                    if t.get("name") == tag_name:
+                        return t.get("id"), (t.get("enums") or {})
+        except Exception:
+            pass
+        return None, {}
 
     def _discover_local(self, config: dict) -> list[dict]:
         local_token = config.get("local_token", "").strip()
