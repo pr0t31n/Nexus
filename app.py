@@ -111,12 +111,18 @@ def _inject_globals():
 
 from services.fabric_manager import FabricManager
 from services.fleet_discovery import FleetDiscovery
+from services.ssh_discovery import SSHDiscovery
 
 _fabric_manager = FabricManager(socketio=socketio)
 _fleet_discovery = FleetDiscovery(_fabric_manager, socketio=socketio)
+# Resolve real hostnames/OS for IP-named scanned nodes over the fleet SSH
+# channel, and run a pass right after each scan completes.
+_ssh_discovery = SSHDiscovery(socketio=socketio, fleet_discovery=_fleet_discovery)
+_fleet_discovery.on_scan_complete = _ssh_discovery.trigger
 
 app.config["fabric_manager"] = _fabric_manager
 app.config["fleet_discovery"] = _fleet_discovery
+app.config["ssh_discovery"] = _ssh_discovery
 
 # ---------------------------------------------------------------------------
 # SSH Terminal + Tunnel Manager (Phase 3)
@@ -419,6 +425,7 @@ if __name__ == "__main__":
     _bootstrap()
     _fabric_manager.start()
     _fleet_discovery.start()
+    _ssh_discovery.start()
     _ssh_terminal.start()
     _ssh_tunnel.start()
     _arsenal_bridge.start()

@@ -44,6 +44,9 @@ class FleetDiscovery:
         self._bg_thread: Optional[threading.Thread] = None
         self._running = False
         self._miss_count: dict[int, int] = {}
+        # Optional callback fired after each full_scan completes (wired to SSH
+        # discovery, so real hostnames are resolved right after scanning).
+        self.on_scan_complete = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -117,6 +120,11 @@ class FleetDiscovery:
             log.exception("Full scan failed")
         finally:
             self._scan_running = False
+            if self.on_scan_complete:
+                try:
+                    self.on_scan_complete()
+                except Exception:
+                    log.exception("on_scan_complete hook failed")
 
     # ------------------------------------------------------------------
     # Tier 1: Local node self-discovery

@@ -396,6 +396,9 @@ _DEFAULTS = {
     "discovery_interval_s":     "300",
     "offline_threshold_cycles": "3",
     "ssh_discovery_interval_s": "7200",
+    "ssh_discovery_enabled":    "1",
+    "ssh_discovery_user":       "root",
+    "ssh_discovery_key_path":   "",
     "scan_workers":             "32",
     "scan_timeout_s":           "0.4",
     "max_ssh_sessions":         "10",
@@ -902,6 +905,34 @@ def update_fleet_node(node_id: int, **kwargs) -> bool:
 def delete_fleet_node(node_id: int) -> bool:
     conn = get_conn()
     conn.execute("DELETE FROM fleet_nodes WHERE id = ?", (node_id,))
+    conn.commit()
+    return True
+
+
+def get_fleet_node_by_hostname(hostname: str) -> dict | None:
+    row = get_conn().execute(
+        "SELECT * FROM fleet_nodes WHERE hostname = ?", (hostname,)
+    ).fetchone()
+    return dict_row(row)
+
+
+def merge_fleet_nodes(src_id: int, dst_id: int) -> bool:
+    """Fold node src into dst, then delete src. Used when SSH discovery finds
+    that two nodes are really the same physical host (e.g. the same box reached
+    on two fabrics, so it was scanned once per fabric under different IPs). dst
+    is the survivor. UPDATE OR IGNORE moves src's addresses + tool instances
+    onto dst and drops any that would duplicate dst's existing rows under the
+    UNIQUE(node_id,fabric_id,address) / UNIQUE(node_id,tool_name,port)
+    constraints; deleting src then cascades away whatever collided plus its
+    history."""
+    if src_id == dst_id:
+        return False
+    conn = get_conn()
+    conn.execute("UPDATE OR IGNORE node_network_addresses SET node_id = ? WHERE node_id = ?",
+                 (dst_id, src_id))
+    conn.execute("UPDATE OR IGNORE tool_instances SET node_id = ? WHERE node_id = ?",
+                 (dst_id, src_id))
+    conn.execute("DELETE FROM fleet_nodes WHERE id = ?", (src_id,))
     conn.commit()
     return True
 
