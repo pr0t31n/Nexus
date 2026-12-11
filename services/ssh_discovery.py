@@ -131,11 +131,17 @@ class SSHDiscovery:
             user = self._user()
             local_ips = self._local_ips()
             nodes = mdb.get_fleet_nodes(status="online")
+            # Only SSH into genuine fabric members — nodes that were discovered
+            # on a configured network fabric (they carry a node_network_addresses
+            # row). This deliberately excludes the local host and any box that
+            # merely turned up in a port scan but isn't on a fabric, so Nexus
+            # never auto-connects as root to a host it wasn't pointed at.
             targets = [
                 n for n in nodes
                 if (n.get("ip_primary") or "")
                 and n["ip_primary"] not in local_ips
                 and not n["ip_primary"].startswith("127.")
+                and mdb.get_node_addresses(n["id"])
             ]
             if not targets:
                 return
