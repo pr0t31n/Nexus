@@ -1163,6 +1163,11 @@
     });
     _loadRulesList();
     _populateFabricSelect();
+    var imp = _$('importFile');
+    if (imp && !imp._bound) {
+      imp._bound = true;
+      imp.addEventListener('change', function () { if (this.files && this.files[0]) _importProfile(this.files[0]); });
+    }
   }
 
   function _renderRolesList() {
@@ -1194,14 +1199,106 @@
   }
 
   function _populateFabricSelect() {
-    var sel = _$('ruleFabric'); if (!sel) return;
+    var sel = _$('ruleFabric');
+    var ztSel = _$('ztFabric');
+    if (!sel && !ztSel) return;
     _json('/api/fabrics').then(function (d) {
       var fabs = d.fabrics || [];
-      var html = '<option value="">Global (any fabric)</option>';
-      for (var i = 0; i < fabs.length; i++)
-        html += '<option value="' + fabs[i].id + '">' + _esc(fabs[i].name) + '</option>';
-      sel.innerHTML = html;
+      if (sel) {
+        var html = '<option value="">Global (any fabric)</option>';
+        for (var i = 0; i < fabs.length; i++)
+          html += '<option value="' + fabs[i].id + '">' + _esc(fabs[i].name) + '</option>';
+        sel.innerHTML = html;
+      }
+      if (ztSel) {
+        var zh = '';
+        for (var z = 0; z < fabs.length; z++)
+          if (fabs[z].fabric_type === 'zerotier')
+            zh += '<option value="' + fabs[z].id + '">' + _esc(fabs[z].name) + '</option>';
+        ztSel.innerHTML = zh || '<option value="">(no ZeroTier fabric)</option>';
+      }
     }).catch(function () {});
+  }
+
+  function _fetchZtRoles() {
+    var fid = _$('ztFabric').value;
+    if (!fid) { _toast('Add a ZeroTier fabric first', 'err'); return; }
+    _json('/api/fabrics/zerotier-roles', { method: 'POST', body: { fabric_id: fid } })
+      .then(function (d) {
+        var roles = d.roles || [];
+        var opts = '<option value="">(ignore)</option>';
+        for (var i = 0; i < _rolesCache.length; i++)
+          opts += '<option value="' + _esc(_rolesCache[i].name) + '">' + _esc(_rolesCache[i].label) + '</option>';
+        opts += '<option value="__exclude__">Exclude (don\'t import)</option>';
+        var rows = '';
+        for (var r = 0; r < roles.length; r++) {
+          var guess = '';
+          for (var g = 0; g < _rolesCache.length; g++)
+            if (_rolesCache[g].name === roles[r]) guess = roles[r];
+          rows +=
+            '<tr><td><code>' + _esc(roles[r]) + '</code></td><td>&rarr;</td>' +
+            '<td><select class="form-input zt-map" data-zt="' + _esc(roles[r]) + '">' +
+              opts.replace('value="' + guess + '"', 'value="' + guess + '" selected') +
+            '</select></td></tr>';
+        }
+        _$('ztMapping').innerHTML =
+          '<table class="tbl"><thead><tr><th>ZeroTier role</th><th></th><th>Nexus role</th></tr></thead><tbody>' +
+          rows + '</tbody></table>' +
+          '<div class="rule-add-grid"><button class="btn btn-sm btn-accent" onclick="NX.applyZtMapping(' + fid + ')">Save mapping</button></div>';
+      })
+      .catch(function (e) { _toast(e.message || 'Fetch failed', 'err'); });
+  }
+
+  function _applyZtMapping(fid) {
+    var sels = document.querySelectorAll('#ztMapping .zt-map');
+    var chain = Promise.resolve();
+    var made = 0;
+    for (var i = 0; i < sels.length; i++) {
+      (function (sel) {
+        var zt = sel.getAttribute('data-zt');
+        var v = sel.value;
+        if (!v) return;                      // ignore
+        var body = { fabric_id: fid, match_type: 'disc_hint', match_value: zt };
+        if (v === '__exclude__') { body.do_import = false; body.role = ''; }
+        else { body.role = v; body.do_import = true; }
+        made++;
+        chain = chain.then(function () {
+          return _json('/api/classification-rules', { method: 'POST', body: body }).catch(function () {});
+        });
+      })(sels[i]);
+    }
+    chain.then(function () {
+      _toast(made ? ('Mapping saved (' + made + ' rules)') : 'Nothing to map', made ? 'ok' : 'err');
+      _loadRulesList();
+    });
+  }
+
+  function _exportProfile() {
+    _json('/api/classification/export').then(function (d) {
+      var blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'nexus-role-profile.json';
+      document.body.appendChild(a); a.click();
+      document.body.removeChild(a); URL.revokeObjectURL(a.href);
+    }).catch(function (e) { _toast(e.message || 'Export failed', 'err'); });
+  }
+
+  function _importProfile(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var prof;
+      try { prof = JSON.parse(reader.result); }
+      catch (e) { _toast('Not valid JSON', 'err'); return; }
+      _json('/api/classification/import', {
+        method: 'POST',
+        body: { profile: prof, replace_rules: _$('importReplace').checked }
+      }).then(function (r) {
+        _toast('Imported (' + (r.rules_imported || 0) + ' rules)', 'ok');
+        _loadClassification();
+      }).catch(function (e) { _toast(e.message || 'Import failed', 'err'); });
+    };
+    reader.readAsText(file);
   }
 
   function _loadRulesList() {
@@ -1361,6 +1458,10 @@
     deleteRule:         _deleteRule,
     reclassifyNow:      _reclassifyNow,
     previewRules:       _previewRules,
+    fetchZtRoles:       _fetchZtRoles,
+    applyZtMapping:     _applyZtMapping,
+    exportProfile:      _exportProfile,
+    importProfile:      _importProfile,
   };
 
 })();

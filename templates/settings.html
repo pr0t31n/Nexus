@@ -124,6 +124,23 @@
         <span id="rulePreview" class="classif-source"></span>
       </div>
       <div id="rulePreviewTable"></div>
+
+      <h4 class="subhead" style="margin-top:22px">ZeroTier role mapping</h4>
+      <p class="hint-text">Fetch a ZeroTier network's roles and map each to a Nexus role (or exclude). This creates discovery-hint rules scoped to that fabric — the generic, portable way to classify by ZeroTier's own role tag.</p>
+      <div class="rule-add-grid">
+        <select id="ztFabric" class="form-input"></select>
+        <button class="btn btn-sm btn-muted" onclick="NX.fetchZtRoles()">Fetch roles</button>
+      </div>
+      <div id="ztMapping"></div>
+
+      <h4 class="subhead" style="margin-top:22px">Role profile</h4>
+      <p class="hint-text">Export the whole role scheme (roles + rules + host default) as JSON to reuse in another environment, or import one. Fabric-scoped rules that don't match a fabric here import as global.</p>
+      <div class="rule-add-grid">
+        <button class="btn btn-sm btn-muted" onclick="NX.exportProfile()">Export profile</button>
+        <button class="btn btn-sm btn-muted" onclick="document.getElementById('importFile').click()">Import profile…</button>
+        <label class="rule-import"><input type="checkbox" id="importReplace"> replace existing rules</label>
+        <input type="file" id="importFile" accept="application/json" style="display:none">
+      </div>
     </div>
   </div>
 

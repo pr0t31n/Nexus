@@ -314,16 +314,26 @@ class FabricManager:
             "WHERE na.fabric_id = ? AND na.address = ?",
             (fabric_id, address),
         ).fetchone()
+        # A provider role name (e.g. ZeroTier's "fleet"/"c2") is a discovery
+        # HINT, not the node's role — it feeds disc_hint classification rules.
+        # The classification engine owns the node's actual role.
+        hint = metadata.get("role") or ""
+
+        def _refresh(nid):
+            upd = {"status": "online",
+                   "last_seen": datetime.now(timezone.utc).isoformat()}
+            if hint:
+                upd["disc_role_hint"] = hint
+            mdb.update_fleet_node(nid, **upd)
+            mdb.upsert_node_address(nid, fabric_id, address, lane_status="up")
+            return nid
+
         if row:
             # Refresh the MATCHED node by id. Never upsert_fleet_node(hostname,…)
             # here: the discovered hostname is often a bare IP or a provider
             # member name ("Olive") that differs from the node's real name, so
             # that call would mint a duplicate ghost instead of updating it.
-            nid = row["node_id"]
-            mdb.update_fleet_node(nid, status="online",
-                                  last_seen=datetime.now(timezone.utc).isoformat())
-            mdb.upsert_node_address(nid, fabric_id, address, lane_status="up")
-            return nid
+            return _refresh(row["node_id"])
 
         # 2. Match by IP across any fabric
         row = conn.execute(
@@ -332,11 +342,7 @@ class FabricManager:
             (address,),
         ).fetchone()
         if row:
-            nid = row["node_id"]
-            mdb.update_fleet_node(nid, status="online",
-                                  last_seen=datetime.now(timezone.utc).isoformat())
-            mdb.upsert_node_address(nid, fabric_id, address, lane_status="up")
-            return nid
+            return _refresh(row["node_id"])
 
         # 3. Match by hostname
         if hostname and hostname != address:
@@ -344,11 +350,7 @@ class FabricManager:
                 "SELECT id FROM fleet_nodes WHERE hostname = ?", (hostname,)
             ).fetchone()
             if row:
-                nid = row["id"]
-                mdb.update_fleet_node(nid, status="online",
-                                      last_seen=datetime.now(timezone.utc).isoformat())
-                mdb.upsert_node_address(nid, fabric_id, address, lane_status="up")
-                return nid
+                return _refresh(row["id"])
 
         # 4. Create new node
         kwargs = {"ip_primary": address, "status": "online"}
@@ -358,8 +360,8 @@ class FabricManager:
             kwargs["arch"] = metadata["arch"]
         if metadata.get("device_type"):
             kwargs["device_type"] = metadata["device_type"]
-        if metadata.get("role"):
-            kwargs["role"] = metadata["role"]
+        if hint:
+            kwargs["disc_role_hint"] = hint
         nid = mdb.upsert_fleet_node(hostname, **kwargs)
         mdb.upsert_node_address(nid, fabric_id, address, lane_status="up")
         return nid

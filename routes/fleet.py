@@ -293,6 +293,54 @@ def api_rule_delete(rule_id: int):
     return jsonify({"ok": True})
 
 
+@fleet_bp.route("/api/classification/export")
+def api_classif_export():
+    """Export the role scheme (roles + rules + host-role default) as a portable
+    JSON profile, for reuse across environments."""
+    roles = [{k: r[k] for k in ("name", "label", "color", "builtin", "is_default", "show_tab", "sort_order")}
+             for r in mdb.get_roles()]
+    rules = [{k: r[k] for k in ("fabric_id", "match_type", "match_value", "role", "do_import", "enabled", "sort_order")}
+             for r in mdb.get_classification_rules()]
+    return jsonify({"nexus_role_profile": 1, "roles": roles, "rules": rules,
+                    "nexus_host_role": mdb.get_setting("nexus_host_role", "admin")})
+
+
+@fleet_bp.route("/api/classification/import", methods=["POST"])
+def api_classif_import():
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "error": "Admin required"}), 403
+    d = request.get_json(force=True, silent=True) or {}
+    prof = d.get("profile") or d
+    # Custom roles (skip builtins and existing names).
+    for r in prof.get("roles", []):
+        if r.get("builtin") or mdb.role_exists(r.get("name", "")):
+            continue
+        if r.get("name"):
+            mdb.create_role(r["name"], r.get("label", r["name"]), r.get("color", "#6b7280"),
+                            bool(r.get("show_tab", 1)), int(r.get("sort_order", 100)))
+    if d.get("replace_rules"):
+        for ex in mdb.get_classification_rules():
+            mdb.delete_classification_rule(ex["id"])
+    imported = 0
+    for r in prof.get("rules", []):
+        if r.get("role") and not mdb.role_exists(r["role"]):
+            continue
+        # A fabric-scoped rule from another environment won't have a matching
+        # fabric id here — drop the scope so it imports as a global rule.
+        fid = r.get("fabric_id")
+        if fid and not mdb.get_fabric(fid):
+            fid = None
+        mdb.create_classification_rule(
+            r["match_type"], r["match_value"], r.get("role", ""), fid,
+            bool(r.get("do_import", 1)), bool(r.get("enabled", 1)), int(r.get("sort_order", 100)))
+        imported += 1
+    if prof.get("nexus_host_role") and mdb.role_exists(prof["nexus_host_role"]):
+        mdb.set_setting("nexus_host_role", prof["nexus_host_role"])
+    mdb.reclassify_all()
+    _broadcast_fleet()
+    return jsonify({"ok": True, "rules_imported": imported})
+
+
 @fleet_bp.route("/api/classification-rules/preview", methods=["POST"])
 def api_rules_preview():
     """Dry-run the current rules (plus any posted candidate rules) against all

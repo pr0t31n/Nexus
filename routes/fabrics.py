@@ -139,6 +139,34 @@ def api_fabric_update(fabric_id: int):
 # Delete fabric
 # ---------------------------------------------------------------------------
 
+@fabrics_bp.route("/api/fabrics/zerotier-roles", methods=["POST"])
+def api_zerotier_roles():
+    """Fetch a ZeroTier Central network's role-tag enum names live, so the UI
+    can build a ZeroTier-role -> Nexus-role mapping. Accepts {network_id,
+    api_token} (wizard) or {fabric_id} (existing fabric; decrypts its config)."""
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "error": "Admin required"}), 403
+    d = request.get_json(force=True, silent=True) or {}
+    token = (d.get("api_token") or "").strip()
+    nid = (d.get("network_id") or "").strip()
+    if d.get("fabric_id"):
+        fab = mdb.get_fabric(int(d["fabric_id"]))
+        fm = current_app.config.get("fabric_manager")
+        if fab and fm:
+            cfg = fm.get_decrypted_config(fab)
+            token = token or cfg.get("api_token", "")
+            nid = nid or cfg.get("network_id", "")
+    if not token or not nid:
+        return jsonify({"ok": False, "error": "network_id and api_token required"}), 400
+    from services.fabric_adapters.zerotier import ZeroTierAdapter
+    tag_id, enums = ZeroTierAdapter()._resolve_role_tag(
+        token, nid, (d.get("role_tag_name") or "role"))
+    if tag_id is None:
+        return jsonify({"ok": False, "error": "No 'role' tag found on this network"}), 404
+    roles = sorted(enums.keys(), key=lambda k: enums[k])
+    return jsonify({"ok": True, "tag_id": tag_id, "roles": roles, "enums": enums})
+
+
 @fabrics_bp.route("/api/fabrics/<int:fabric_id>", methods=["DELETE"])
 def api_fabric_delete(fabric_id: int):
     if session.get("role") != "admin":

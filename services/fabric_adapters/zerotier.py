@@ -145,12 +145,14 @@ class ZeroTierAdapter(FabricAdapter):
         # OPEN — include everyone — rather than silently hiding the whole fleet.
         role_filter = (config.get("role_filter") or "").strip()
         role_tag_name = (config.get("role_tag_name") or "role").strip() or "role"
-        tag_id = None
+        # Always resolve the role tag so every member carries its ZeroTier role
+        # NAME in metadata['role'] — discovery persists that as the node's
+        # discovery hint, which disc_hint classification rules then map to a
+        # Nexus role. (Resolution is independent of the legacy role_filter box.)
+        tag_id, enums = self._resolve_role_tag(api_token, nid, role_tag_name)
+        val_to_name = {v: k for k, v in (enums or {}).items()}
         target_vals: set[int] = set()
-        val_to_name: dict[int, str] = {}
         if role_filter:
-            tag_id, enums = self._resolve_role_tag(api_token, nid, role_tag_name)
-            val_to_name = {v: k for k, v in (enums or {}).items()}
             for part in role_filter.replace(",", " ").split():
                 if part in enums:
                     target_vals.add(enums[part])
