@@ -1203,15 +1203,18 @@ def delete_fabric(fabric_id: int) -> bool:
 
 
 def prune_orphan_nodes() -> int:
-    """Delete fleet nodes that have no network address AND no tool instance.
-    Such a node has no lane to reach it and nothing running on it — pure noise,
-    typically left over when the fabric that discovered it was removed. The
-    local Nexus host is unaffected because it carries its own tool instances."""
+    """Delete fleet nodes that have no network address on ANY fabric — they have
+    no lane to reach them, so they're gone once the fabric that discovered them
+    is removed. Tool instances are node-scoped (not fabric-scoped) and do NOT
+    keep such a node alive; they are stale and cascade-delete with the node.
+    The local Nexus host is the one legitimate address-less node (it is
+    self-registered by the local scan), so it is explicitly spared via
+    is_nexus_host."""
     conn = get_conn()
     cur = conn.execute(
         "DELETE FROM fleet_nodes "
         "WHERE id NOT IN (SELECT node_id FROM node_network_addresses) "
-        "AND id NOT IN (SELECT node_id FROM tool_instances)"
+        "AND COALESCE(is_nexus_host, 0) = 0"
     )
     conn.commit()
     return cur.rowcount
