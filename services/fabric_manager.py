@@ -269,6 +269,16 @@ class FabricManager:
             return []
 
         config = self._decrypt_config(fab["fabric_type"], fab.get("config", "{}"))
+        # Subnets live in the fabric's own column, not in config. Inject them as
+        # the newline string adapters parse, so a type like Direct LAN that
+        # scans config["subnets"] actually sees them.
+        if not config.get("subnets"):
+            try:
+                _subnets = json.loads(fab.get("subnets") or "[]")
+            except (json.JSONDecodeError, TypeError):
+                _subnets = []
+            if _subnets:
+                config["subnets"] = "\n".join(str(s) for s in _subnets)
         try:
             discovered = adapter.discover_nodes(config)
         except Exception:

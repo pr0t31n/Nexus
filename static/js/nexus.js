@@ -789,9 +789,12 @@
         '<span class="wizard-hint">Lower = preferred for dispatch</span>' +
       '</div>';
 
-    // Type-specific fields
+    // Type-specific fields. Skip any the wizard already renders itself (Name,
+    // Subnets, Priority) so an adapter that also declares one — e.g. Direct LAN
+    // and OpenVPN both declare "subnets" — doesn't show it a second time.
     for (var f = 0; f < fields.length; f++) {
       var fd = fields[f];
+      if (fd.name === 'name' || fd.name === 'subnets' || fd.name === 'priority') continue;
       var req = fd.required ? '<span class="wizard-req">*</span>' : '';
       var inputType = fd.secret ? 'password' : (fd.type === 'number' ? 'number' : 'text');
 
