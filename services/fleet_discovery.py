@@ -127,6 +127,11 @@ class FleetDiscovery:
                 mdb.prune_orphan_nodes()
             except Exception:
                 log.exception("prune_orphan_nodes failed")
+            # Re-derive every node's role from rules/defaults (manual pins stick).
+            try:
+                mdb.reclassify_all()
+            except Exception:
+                log.exception("reclassify_all failed")
             if self.on_scan_complete:
                 try:
                     self.on_scan_complete()
@@ -148,6 +153,7 @@ class FleetDiscovery:
             ip_primary=ips[0] if ips else "127.0.0.1",
             status="online",
             os_family=sys.platform,
+            is_nexus_host=1,
             last_seen=datetime.now(timezone.utc).isoformat(),
         )
 
@@ -406,6 +412,7 @@ class FleetDiscovery:
             "stats": mdb.fleet_stats(),
             "last_scan": self._last_scan.isoformat() if self._last_scan else None,
             "fabrics": fabrics,
+            "roles": mdb.get_roles(),
         }
 
     # ------------------------------------------------------------------

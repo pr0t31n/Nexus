@@ -1,6 +1,8 @@
 """Nexus v2.6 — Database schema and connection management."""
 from __future__ import annotations
 
+import fnmatch
+import ipaddress
 import json
 import logging
 import sqlite3
@@ -13,7 +15,7 @@ log = logging.getLogger("nexus.db")
 _DB_PATH: Path | None = None
 _local = threading.local()
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def init_db(db_path: Path) -> None:
@@ -27,6 +29,7 @@ def init_db(db_path: Path) -> None:
     _migrate(conn)
     _create_indexes(conn)
     _seed_defaults(conn)
+    _seed_roles(conn)
     conn.commit()
 
 
@@ -332,6 +335,40 @@ CREATE TABLE IF NOT EXISTS custom_services (
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL
 );
+
+-- Node role definitions. User-extensible; fleet/c2/admin are seeded as builtin.
+-- 'fleet' is the default role (is_default=1). Roles are generic — no
+-- environment-specific meaning is baked into the code.
+CREATE TABLE IF NOT EXISTS roles (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    label       TEXT NOT NULL,
+    color       TEXT NOT NULL DEFAULT '#6b7280',
+    builtin     INTEGER NOT NULL DEFAULT 0,
+    is_default  INTEGER NOT NULL DEFAULT 0,
+    show_tab    INTEGER NOT NULL DEFAULT 1,
+    sort_order  INTEGER NOT NULL DEFAULT 100,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    UNIQUE(name)
+);
+
+-- Classification rules: assign a discovered node to a role by IP / CIDR /
+-- hostname / hostname glob / discovery hint. fabric_id NULL = a global rule
+-- (matches on any fabric); otherwise the rule only matches addresses on that
+-- fabric. do_import=0 means "exclude" (do not import a node this rule matches).
+CREATE TABLE IF NOT EXISTS classification_rules (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    fabric_id   INTEGER REFERENCES network_fabrics(id) ON DELETE CASCADE,
+    match_type  TEXT NOT NULL,
+    match_value TEXT NOT NULL,
+    role        TEXT DEFAULT '',
+    do_import   INTEGER NOT NULL DEFAULT 1,
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    sort_order  INTEGER NOT NULL DEFAULT 100,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
 """
 
 _INDEX_DDL = """
@@ -358,6 +395,8 @@ CREATE INDEX IF NOT EXISTS idx_node_hist_type    ON node_history(event_type);
 CREATE INDEX IF NOT EXISTS idx_node_hist_ts      ON node_history(timestamp);
 CREATE INDEX IF NOT EXISTS idx_custom_svc_sid    ON custom_services(service_id);
 CREATE INDEX IF NOT EXISTS idx_custom_svc_enabled ON custom_services(enabled);
+CREATE INDEX IF NOT EXISTS idx_nodes_role        ON fleet_nodes(role);
+CREATE INDEX IF NOT EXISTS idx_rules_fabric      ON classification_rules(fabric_id);
 """
 
 
@@ -370,22 +409,53 @@ def _create_indexes(conn: sqlite3.Connection) -> None:
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
-    for col, tbl, default in [
-        ("vm_role", "fleet_nodes", None),
-        ("config_enc", "network_fabrics", "''"),
-        ("event_type", "audit_log", "''"),
-        ("severity", "audit_log", "'info'"),
-        ("resource_type", "audit_log", "''"),
-        ("resource_id", "audit_log", "''"),
-        ("actor_user_agent", "audit_log", "''"),
-        ("actor_hostname", "audit_log", "''"),
-        ("details_json", "audit_log", "''"),
+    # (column, table, default, type). type defaults to TEXT.
+    for row in [
+        ("vm_role", "fleet_nodes", None, "TEXT"),
+        ("config_enc", "network_fabrics", "''", "TEXT"),
+        ("event_type", "audit_log", "''", "TEXT"),
+        ("severity", "audit_log", "'info'", "TEXT"),
+        ("resource_type", "audit_log", "''", "TEXT"),
+        ("resource_id", "audit_log", "''", "TEXT"),
+        ("actor_user_agent", "audit_log", "''", "TEXT"),
+        ("actor_hostname", "audit_log", "''", "TEXT"),
+        ("details_json", "audit_log", "''", "TEXT"),
+        # Role-awareness (v2.6.29+)
+        ("role_source", "fleet_nodes", "'default'", "TEXT"),
+        ("role_rule_id", "fleet_nodes", None, "INTEGER"),
+        ("is_nexus_host", "fleet_nodes", "0", "INTEGER"),
+        ("disc_role_hint", "fleet_nodes", "''", "TEXT"),
+        ("default_role", "network_fabrics", "''", "TEXT"),
     ]:
+        col, tbl, default, coltype = (row + ("TEXT",))[:4]
         try:
             defstr = f" DEFAULT {default}" if default is not None else ""
-            conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} TEXT{defstr}")
+            conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {coltype}{defstr}")
         except sqlite3.OperationalError:
             pass
+
+
+# ---------------------------------------------------------------------------
+# Role seed (generic defaults; fully editable at runtime)
+# ---------------------------------------------------------------------------
+
+_ROLE_SEED = [
+    # name,   label,   color,     is_default, sort_order
+    ("fleet", "Fleet", "#22c55e", 1, 0),
+    ("c2",    "C2",    "#ef4444", 0, 10),
+    ("admin", "Admin", "#3b82f6", 0, 20),
+]
+
+
+def _seed_roles(conn: sqlite3.Connection) -> None:
+    now = _now()
+    for name, label, color, is_default, order in _ROLE_SEED:
+        conn.execute(
+            "INSERT OR IGNORE INTO roles "
+            "(name, label, color, builtin, is_default, show_tab, sort_order, created_at, updated_at) "
+            "VALUES (?, ?, ?, 1, ?, 1, ?, ?, ?)",
+            (name, label, color, is_default, order, now, now),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -417,6 +487,7 @@ _DEFAULTS = {
     "retention_reaper_interval_s": "86400",
     "session_monitor_interval_s":  "30",
     "port_monitor_interval_s":     "60",
+    "nexus_host_role":             "admin",
 }
 
 
@@ -1144,6 +1215,302 @@ def prune_orphan_nodes() -> int:
     )
     conn.commit()
     return cur.rowcount
+
+
+# ---------------------------------------------------------------------------
+# Roles
+# ---------------------------------------------------------------------------
+
+def get_roles() -> list[dict]:
+    return dict_rows(get_conn().execute(
+        "SELECT * FROM roles ORDER BY sort_order, label").fetchall())
+
+
+def get_role(name: str) -> dict | None:
+    return dict_row(get_conn().execute(
+        "SELECT * FROM roles WHERE name = ?", (name,)).fetchone())
+
+
+def role_exists(name: str) -> bool:
+    if not name:
+        return False
+    return get_conn().execute(
+        "SELECT 1 FROM roles WHERE name = ?", (name,)).fetchone() is not None
+
+
+def get_default_role_name() -> str:
+    row = get_conn().execute(
+        "SELECT name FROM roles WHERE is_default = 1 ORDER BY sort_order LIMIT 1").fetchone()
+    return row["name"] if row else "fleet"
+
+
+def create_role(name: str, label: str, color: str = "#6b7280",
+                show_tab: bool = True, sort_order: int = 100) -> int:
+    conn = get_conn()
+    now = _now()
+    cur = conn.execute(
+        "INSERT INTO roles (name, label, color, builtin, is_default, show_tab, sort_order, created_at, updated_at) "
+        "VALUES (?, ?, ?, 0, 0, ?, ?, ?, ?)",
+        (name, label, color, 1 if show_tab else 0, sort_order, now, now),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+def update_role(name: str, **kwargs) -> bool:
+    allowed = {"label", "color", "show_tab", "sort_order"}
+    sets = {k: v for k, v in kwargs.items() if k in allowed}
+    if not sets:
+        return False
+    conn = get_conn()
+    cols = ", ".join(f"{k} = ?" for k in sets)
+    conn.execute(f"UPDATE roles SET {cols}, updated_at = ? WHERE name = ?",
+                 list(sets.values()) + [_now(), name])
+    conn.commit()
+    return True
+
+
+def delete_role(name: str) -> bool:
+    """Delete a non-builtin, non-default role. Nodes and rules referencing it
+    are moved to the default role so nothing is orphaned."""
+    role = get_role(name)
+    if not role or role["builtin"] or role["is_default"]:
+        return False
+    conn = get_conn()
+    default = get_default_role_name()
+    conn.execute("UPDATE fleet_nodes SET role = ? WHERE role = ?", (default, name))
+    conn.execute("UPDATE classification_rules SET role = ? WHERE role = ?", (default, name))
+    conn.execute("DELETE FROM roles WHERE name = ?", (name,))
+    conn.commit()
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Classification rules
+# ---------------------------------------------------------------------------
+
+def get_classification_rules(fabric_id: int | None = "__all__") -> list[dict]:
+    """fabric_id='__all__' (default) returns every rule; None returns only
+    global rules; an int returns that fabric's rules."""
+    conn = get_conn()
+    if fabric_id == "__all__":
+        rows = conn.execute(
+            "SELECT * FROM classification_rules ORDER BY sort_order, id").fetchall()
+    elif fabric_id is None:
+        rows = conn.execute(
+            "SELECT * FROM classification_rules WHERE fabric_id IS NULL ORDER BY sort_order, id").fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM classification_rules WHERE fabric_id = ? ORDER BY sort_order, id",
+            (fabric_id,)).fetchall()
+    return dict_rows(rows)
+
+
+def create_classification_rule(match_type: str, match_value: str, role: str = "",
+                               fabric_id: int | None = None, do_import: bool = True,
+                               enabled: bool = True, sort_order: int = 100) -> int:
+    conn = get_conn()
+    now = _now()
+    cur = conn.execute(
+        "INSERT INTO classification_rules "
+        "(fabric_id, match_type, match_value, role, do_import, enabled, sort_order, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (fabric_id, match_type, match_value, role,
+         1 if do_import else 0, 1 if enabled else 0, sort_order, now, now),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+def update_classification_rule(rule_id: int, **kwargs) -> bool:
+    allowed = {"fabric_id", "match_type", "match_value", "role",
+               "do_import", "enabled", "sort_order"}
+    sets = {k: v for k, v in kwargs.items() if k in allowed}
+    if not sets:
+        return False
+    conn = get_conn()
+    cols = ", ".join(f"{k} = ?" for k in sets)
+    conn.execute(f"UPDATE classification_rules SET {cols}, updated_at = ? WHERE id = ?",
+                 list(sets.values()) + [_now(), rule_id])
+    conn.commit()
+    return True
+
+
+def delete_classification_rule(rule_id: int) -> bool:
+    conn = get_conn()
+    conn.execute("DELETE FROM classification_rules WHERE id = ?", (rule_id,))
+    conn.commit()
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Classification engine
+# ---------------------------------------------------------------------------
+
+# Specificity scores — exact IP beats exact hostname beats longest-prefix CIDR
+# beats hostname glob beats discovery hint. CIDR adds its prefix length so a
+# tighter subnet wins, while still ranking below an exact hostname.
+_SPEC_IP = 10000
+_SPEC_HOSTNAME = 9000
+_SPEC_CIDR_BASE = 1000
+_SPEC_GLOB = 500
+_SPEC_HINT = 100
+
+
+def _rule_specificity(rule: dict, hostname: str, addr_pairs: list[tuple],
+                      disc_hint: str) -> int | None:
+    """Return a match-specificity score for a rule against a node, or None if
+    it doesn't match. addr_pairs is [(fabric_id, address), ...]. A fabric-scoped
+    rule only considers addresses on its own fabric."""
+    mt = rule["match_type"]
+    mv = (rule["match_value"] or "").strip()
+    if not mv:
+        return None
+    fid = rule["fabric_id"]
+    if fid is None:
+        addrs = [a for _, a in addr_pairs]
+    else:
+        addrs = [a for f, a in addr_pairs if f == fid]
+
+    if mt == "ip":
+        return _SPEC_IP if mv in addrs else None
+    if mt == "hostname":
+        return _SPEC_HOSTNAME if hostname and hostname.lower() == mv.lower() else None
+    if mt == "cidr":
+        try:
+            net = ipaddress.ip_network(mv, strict=False)
+        except ValueError:
+            return None
+        for a in addrs:
+            try:
+                if ipaddress.ip_address(a) in net:
+                    return _SPEC_CIDR_BASE + net.prefixlen
+            except ValueError:
+                continue
+        return None
+    if mt == "hostname_glob":
+        return _SPEC_GLOB if hostname and fnmatch.fnmatch(hostname.lower(), mv.lower()) else None
+    if mt == "disc_hint":
+        return _SPEC_HINT if disc_hint and disc_hint.lower() == mv.lower() else None
+    return None
+
+
+def _best_rule(hostname: str, addr_pairs: list[tuple], disc_hint: str,
+               fabric_ids: set) -> dict | None:
+    """The most-specific enabled rule matching this node (global + the node's
+    fabrics). Ties break on lower sort_order then lower id."""
+    conn = get_conn()
+    if fabric_ids:
+        qs = ",".join("?" * len(fabric_ids))
+        rows = conn.execute(
+            f"SELECT * FROM classification_rules WHERE enabled = 1 "
+            f"AND (fabric_id IS NULL OR fabric_id IN ({qs})) "
+            f"ORDER BY sort_order, id", tuple(fabric_ids)).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM classification_rules WHERE enabled = 1 AND fabric_id IS NULL "
+            "ORDER BY sort_order, id").fetchall()
+    best = None  # (spec, -sort_order, -id, rule)
+    for r in rows:
+        r = dict(r)
+        spec = _rule_specificity(r, hostname, addr_pairs, disc_hint)
+        if spec is None:
+            continue
+        key = (spec, -r["sort_order"], -r["id"])
+        if best is None or key > best[0]:
+            best = (key, r)
+    return best[1] if best else None
+
+
+def _apply_role(node_id: int, role: str, source: str, rule_id: int | None) -> None:
+    conn = get_conn()
+    conn.execute(
+        "UPDATE fleet_nodes SET role = ?, role_source = ?, role_rule_id = ?, updated_at = ? WHERE id = ?",
+        (role, source, rule_id, _now(), node_id))
+    conn.commit()
+
+
+def classify_node(node_id: int) -> str | None:
+    """Compute and persist a node's role by precedence:
+    manual (sticky) > rule > nexus-host default > fabric default > global default.
+    Returns the resolved role name."""
+    node = get_fleet_node(node_id)
+    if not node:
+        return None
+    # 1. A manual assignment is sticky — never overwritten by discovery.
+    if node.get("role_source") == "manual" and node.get("role"):
+        return node["role"]
+
+    hostname = node.get("hostname") or ""
+    disc_hint = node.get("disc_role_hint") or ""
+    conn = get_conn()
+    addr_pairs = [(r["fabric_id"], r["address"]) for r in conn.execute(
+        "SELECT fabric_id, address FROM node_network_addresses WHERE node_id = ?",
+        (node_id,)).fetchall()]
+    fabric_ids = {f for f, _ in addr_pairs}
+
+    # 2. Rules.
+    rule = _best_rule(hostname, addr_pairs, disc_hint, fabric_ids)
+    if rule is not None and rule.get("role") and role_exists(rule["role"]):
+        _apply_role(node_id, rule["role"], "rule", rule["id"])
+        return rule["role"]
+
+    # 3. Nexus-host default (this host → admin, unless a rule/manual says otherwise).
+    if node.get("is_nexus_host"):
+        host_role = get_setting("nexus_host_role", "admin")
+        if role_exists(host_role):
+            _apply_role(node_id, host_role, "nexus_host", None)
+            return host_role
+
+    # 4. Per-fabric default role.
+    for fid in fabric_ids:
+        fab = get_fabric(fid)
+        if fab and (fab.get("default_role") or "").strip() and role_exists(fab["default_role"].strip()):
+            dr = fab["default_role"].strip()
+            _apply_role(node_id, dr, "fabric", None)
+            return dr
+
+    # 5. Global default.
+    default = get_default_role_name()
+    _apply_role(node_id, default, "default", None)
+    return default
+
+
+def set_node_role_manual(node_id: int, role: str) -> bool:
+    """Pin a node's role by hand. Sticks across re-discovery."""
+    if not role_exists(role):
+        return False
+    _apply_role(node_id, role, "manual", None)
+    return True
+
+
+def clear_node_role_manual(node_id: int) -> str | None:
+    """Drop a manual pin and re-derive the role from rules/defaults."""
+    conn = get_conn()
+    conn.execute("UPDATE fleet_nodes SET role_source = 'default' WHERE id = ?", (node_id,))
+    conn.commit()
+    return classify_node(node_id)
+
+
+def reclassify_all() -> int:
+    """Re-run classification for every node. Manual pins are preserved."""
+    n = 0
+    for node in get_fleet_nodes():
+        try:
+            classify_node(node["id"])
+            n += 1
+        except Exception:
+            log.exception("classify_node failed for %s", node.get("id"))
+    return n
+
+
+def node_import_allowed(address: str, hostname: str, fabric_id: int | None,
+                        disc_hint: str = "") -> bool:
+    """False when the most-specific matching rule for this (address, hostname)
+    says do_import=0 — i.e. an explicit exclude. Used at discovery time."""
+    fabric_ids = {fabric_id} if fabric_id else set()
+    rule = _best_rule(hostname or "", [(fabric_id, address)], disc_hint, fabric_ids)
+    return not (rule is not None and not rule["do_import"])
 
 
 def toggle_fabric(fabric_id: int, enabled: bool) -> bool:

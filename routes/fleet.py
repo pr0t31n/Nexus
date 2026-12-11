@@ -29,6 +29,7 @@ def api_fleet():
         "fabrics": fabrics,
         "stats": mdb.fleet_stats(),
         "last_scan": _last_scan_iso(),
+        "roles": mdb.get_roles(),
     })
 
 
@@ -98,7 +99,10 @@ def api_fleet_node_update(node_id: int):
     if not node:
         return jsonify({"error": "Node not found"}), 404
     data = request.get_json(force=True, silent=True) or {}
-    allowed = {"display_name", "role", "device_type", "notes", "vm_role",
+    # 'role' is intentionally NOT a plain field — a role change must go through
+    # the classification engine so it is recorded as a sticky manual pin (see
+    # the dedicated /role endpoint below). Everything else is a direct update.
+    allowed = {"display_name", "device_type", "notes", "vm_role",
                "enrolled", "os_family", "arch"}
     updates = {k: v for k, v in data.items() if k in allowed}
     if not updates:
@@ -108,6 +112,74 @@ def api_fleet_node_update(node_id: int):
               username=session.get("username", "system"),
               ip=request.remote_addr or "")
     return jsonify({"ok": True, "updated": list(updates.keys())})
+
+
+# ---------------------------------------------------------------------------
+# Roles & classification
+# ---------------------------------------------------------------------------
+
+def _broadcast_fleet() -> None:
+    """Push a fresh fleet payload to all clients after a change."""
+    fd = current_app.config.get("fleet_discovery")
+    fm = current_app.config.get("fabric_manager")
+    if fd and fm and getattr(fm, "socketio", None):
+        try:
+            fm.socketio.emit("fleet_update", fd.fleet_payload())
+        except Exception:
+            pass
+
+
+@fleet_bp.route("/api/roles")
+def api_roles():
+    return jsonify({"roles": mdb.get_roles()})
+
+
+@fleet_bp.route("/api/fleet/nodes/<int:node_id>/role", methods=["POST"])
+def api_fleet_node_role(node_id: int):
+    """Pin a node's role by hand (sticky), or with {"auto": true} drop the pin
+    and re-derive from rules/defaults."""
+    node = mdb.get_fleet_node(node_id)
+    if not node:
+        return jsonify({"error": "Node not found"}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    if data.get("auto"):
+        role = mdb.clear_node_role_manual(node_id)
+        action = "auto"
+    else:
+        role = data.get("role", "")
+        if not mdb.set_node_role_manual(node_id, role):
+            return jsonify({"ok": False, "error": f"Unknown role '{role}'"}), 400
+        action = "manual"
+    mdb.audit("node_reclassify", f"{node['hostname']} -> role '{role}' ({action})",
+              username=session.get("username", "system"),
+              ip=request.remote_addr or "")
+    _broadcast_fleet()
+    return jsonify({"ok": True, "role": role, "source": action})
+
+
+@fleet_bp.route("/api/fleet/reclassify", methods=["POST"])
+def api_fleet_reclassify():
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "error": "Admin required"}), 403
+    n = mdb.reclassify_all()
+    _broadcast_fleet()
+    return jsonify({"ok": True, "reclassified": n})
+
+
+@fleet_bp.route("/api/whoami")
+def api_whoami():
+    """Identify the system the caller is viewing from, by matching the client's
+    source IP against known node addresses. Used to badge the 'You' card —
+    computed per request because the SocketIO fleet broadcast is shared."""
+    ip = request.remote_addr or ""
+    node_id = mdb.get_node_id_by_address(ip)
+    node = mdb.get_fleet_node(node_id) if node_id else None
+    return jsonify({
+        "client_ip": ip,
+        "node_id": node_id,
+        "hostname": node["hostname"] if node else None,
+        "role": node["role"] if node else None,
+    })
 
 
 # ---------------------------------------------------------------------------
