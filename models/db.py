@@ -36,18 +36,25 @@ def get_conn() -> sqlite3.Connection:
         if _DB_PATH is None:
             raise RuntimeError("Database not initialised — call init_db() first")
         conn = sqlite3.connect(str(_DB_PATH), check_same_thread=False)
+        # Autocommit mode. Python's default (deferred) isolation level opens an
+        # implicit transaction on the first write and holds it open until
+        # commit(). With ~10 background writer threads and NO rollback anywhere
+        # in the codebase, any exception between a write and its commit stranded
+        # this thread-local connection mid-transaction — holding the single WAL
+        # write lock *indefinitely* and blocking every other writer for the full
+        # busy_timeout. That deadlock is what made every DB-touching page take
+        # seconds (e.g. a ~10s logout). In autocommit each write statement
+        # commits immediately, so no implicit transaction is ever held across
+        # Python code and a later error cannot strand the lock. The explicit
+        # conn.commit() calls elsewhere become harmless no-ops.
+        conn.isolation_level = None
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
-        # Wait for a held write lock instead of failing instantly with
-        # "database is locked". The DB is WAL (single writer) and ~10 background
-        # service threads (session/port monitors, retention reaper, node
-        # historian, …) all start writing within the boot burst, alongside
-        # request handlers; without this a colliding write (e.g. the login audit
-        # record) raises sqlite3.OperationalError and 500s the request. 30s is a
-        # safe ceiling — it only ever applies under contention, where it lets a
-        # writer wait out even a several-second boot-time write; steady-state
-        # waits are sub-millisecond. Per-connection, so every thread gets it.
-        conn.execute("PRAGMA busy_timeout=30000")
+        # Brief wait to ride out genuine write contention, which is now
+        # sub-millisecond (no writer holds the lock beyond a single statement).
+        # This was 30000ms, which — on top of the stranded-transaction bug above
+        # — turned the deadlock into multi-second, site-wide page loads.
+        conn.execute("PRAGMA busy_timeout=5000")
         _local.conn = conn
     return conn
 
