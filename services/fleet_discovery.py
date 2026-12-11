@@ -157,7 +157,10 @@ class FleetDiscovery:
             last_seen=datetime.now(timezone.utc).isoformat(),
         )
 
-        all_services = [s for s in TOOL_REGISTRY if s["id"] != "nexus"]
+        # Recognise every tool in the registry, Nexus included — Nexus now runs
+        # on hosts other than this one (e.g. the C2), and showing it on the host
+        # that is running it is expected.
+        all_services = list(TOOL_REGISTRY)
         try:
             all_services.extend(mdb.get_custom_services_as_registry())
         except Exception:
@@ -204,7 +207,9 @@ class FleetDiscovery:
         local_hostname = socket.gethostname().split(".")[0]
         fab_id = fabric["id"]
 
-        all_services = [s for s in TOOL_REGISTRY if s["id"] != "nexus"]
+        # Recognise every tool, Nexus included — a remote node running Nexus
+        # (e.g. the C2) must show up as a Nexus service, not be filtered out.
+        all_services = list(TOOL_REGISTRY)
         try:
             all_services.extend(mdb.get_custom_services_as_registry())
         except Exception:
