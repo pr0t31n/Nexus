@@ -1395,31 +1395,54 @@ def _rule_specificity(rule: dict, hostname: str, addr_pairs: list[tuple],
     return None
 
 
-def _best_rule(hostname: str, addr_pairs: list[tuple], disc_hint: str,
-               fabric_ids: set) -> dict | None:
-    """The most-specific enabled rule matching this node (global + the node's
-    fabrics). Ties break on lower sort_order then lower id."""
-    conn = get_conn()
-    if fabric_ids:
-        qs = ",".join("?" * len(fabric_ids))
-        rows = conn.execute(
-            f"SELECT * FROM classification_rules WHERE enabled = 1 "
-            f"AND (fabric_id IS NULL OR fabric_id IN ({qs})) "
-            f"ORDER BY sort_order, id", tuple(fabric_ids)).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT * FROM classification_rules WHERE enabled = 1 AND fabric_id IS NULL "
-            "ORDER BY sort_order, id").fetchall()
-    best = None  # (spec, -sort_order, -id, rule)
-    for r in rows:
-        r = dict(r)
+def _best_rule_from(rules: list[dict], hostname: str, addr_pairs: list[tuple],
+                    disc_hint: str, fabric_ids: set) -> dict | None:
+    """Most-specific matching rule from a supplied list (global + the node's
+    fabrics; disabled rules ignored). Ties break on lower sort_order then id.
+    Taking the rule list as an argument lets both the live engine and the
+    dry-run preview share one matcher."""
+    best = None  # (key, rule)
+    for r in rules:
+        if not r.get("enabled", 1):
+            continue
+        fid = r.get("fabric_id")
+        if fid is not None and fid not in fabric_ids:
+            continue
         spec = _rule_specificity(r, hostname, addr_pairs, disc_hint)
         if spec is None:
             continue
-        key = (spec, -r["sort_order"], -r["id"])
+        key = (spec, -r.get("sort_order", 100), -r["id"])
         if best is None or key > best[0]:
             best = (key, r)
     return best[1] if best else None
+
+
+def _best_rule(hostname: str, addr_pairs: list[tuple], disc_hint: str,
+               fabric_ids: set) -> dict | None:
+    return _best_rule_from(get_classification_rules(), hostname, addr_pairs, disc_hint, fabric_ids)
+
+
+def _resolve_role(hostname: str, addr_pairs: list[tuple], disc_hint: str,
+                  is_nexus_host: bool, rules: list[dict],
+                  cur_source: str | None = None, cur_role: str | None = None) -> tuple:
+    """Pure precedence resolver -> (role, source, rule_id). Reads roles/fabrics/
+    settings but not nodes, so it works for both live classification and a
+    hypothetical preview (just vary `rules`)."""
+    if cur_source == "manual" and cur_role:
+        return (cur_role, "manual", None)
+    fabric_ids = {f for f, _ in addr_pairs}
+    rule = _best_rule_from(rules, hostname, addr_pairs, disc_hint, fabric_ids)
+    if rule is not None and rule.get("role") and role_exists(rule["role"]):
+        return (rule["role"], "rule", rule["id"])
+    if is_nexus_host:
+        host_role = get_setting("nexus_host_role", "admin")
+        if role_exists(host_role):
+            return (host_role, "nexus_host", None)
+    for fid in fabric_ids:
+        fab = get_fabric(fid)
+        if fab and (fab.get("default_role") or "").strip() and role_exists(fab["default_role"].strip()):
+            return (fab["default_role"].strip(), "fabric", None)
+    return (get_default_role_name(), "default", None)
 
 
 def _apply_role(node_id: int, role: str, source: str, rule_id: int | None) -> None:
@@ -1430,50 +1453,47 @@ def _apply_role(node_id: int, role: str, source: str, rule_id: int | None) -> No
     conn.commit()
 
 
-def classify_node(node_id: int) -> str | None:
+def _node_addr_pairs(node_id: int) -> list[tuple]:
+    return [(r["fabric_id"], r["address"]) for r in get_conn().execute(
+        "SELECT fabric_id, address FROM node_network_addresses WHERE node_id = ?",
+        (node_id,)).fetchall()]
+
+
+def classify_node(node_id: int, rules: list[dict] | None = None) -> str | None:
     """Compute and persist a node's role by precedence:
-    manual (sticky) > rule > nexus-host default > fabric default > global default.
-    Returns the resolved role name."""
+    manual (sticky) > rule > nexus-host default > fabric default > global default."""
     node = get_fleet_node(node_id)
     if not node:
         return None
-    # 1. A manual assignment is sticky — never overwritten by discovery.
-    if node.get("role_source") == "manual" and node.get("role"):
-        return node["role"]
+    if rules is None:
+        rules = get_classification_rules()
+    role, source, rule_id = _resolve_role(
+        node.get("hostname") or "", _node_addr_pairs(node_id),
+        node.get("disc_role_hint") or "", bool(node.get("is_nexus_host")),
+        rules, node.get("role_source"), node.get("role"))
+    _apply_role(node_id, role, source, rule_id)
+    return role
 
-    hostname = node.get("hostname") or ""
-    disc_hint = node.get("disc_role_hint") or ""
-    conn = get_conn()
-    addr_pairs = [(r["fabric_id"], r["address"]) for r in conn.execute(
-        "SELECT fabric_id, address FROM node_network_addresses WHERE node_id = ?",
-        (node_id,)).fetchall()]
-    fabric_ids = {f for f, _ in addr_pairs}
 
-    # 2. Rules.
-    rule = _best_rule(hostname, addr_pairs, disc_hint, fabric_ids)
-    if rule is not None and rule.get("role") and role_exists(rule["role"]):
-        _apply_role(node_id, rule["role"], "rule", rule["id"])
-        return rule["role"]
-
-    # 3. Nexus-host default (this host → admin, unless a rule/manual says otherwise).
-    if node.get("is_nexus_host"):
-        host_role = get_setting("nexus_host_role", "admin")
-        if role_exists(host_role):
-            _apply_role(node_id, host_role, "nexus_host", None)
-            return host_role
-
-    # 4. Per-fabric default role.
-    for fid in fabric_ids:
-        fab = get_fabric(fid)
-        if fab and (fab.get("default_role") or "").strip() and role_exists(fab["default_role"].strip()):
-            dr = fab["default_role"].strip()
-            _apply_role(node_id, dr, "fabric", None)
-            return dr
-
-    # 5. Global default.
-    default = get_default_role_name()
-    _apply_role(node_id, default, "default", None)
-    return default
+def preview_classification(extra_rules: list[dict] | None = None) -> list[dict]:
+    """Dry-run: what role every node WOULD get under the current rules plus any
+    hypothetical `extra_rules`, without persisting anything. Powers the settings
+    'test rules' preview."""
+    rules = get_classification_rules()
+    if extra_rules:
+        rules = rules + extra_rules
+    out = []
+    for node in get_fleet_nodes():
+        role, source, _ = _resolve_role(
+            node.get("hostname") or "", _node_addr_pairs(node["id"]),
+            node.get("disc_role_hint") or "", bool(node.get("is_nexus_host")),
+            rules, node.get("role_source"), node.get("role"))
+        out.append({
+            "id": node["id"], "hostname": node["hostname"],
+            "current": node.get("role") or "", "predicted": role,
+            "source": source, "changed": (node.get("role") or "") != role,
+        })
+    return out
 
 
 def set_node_role_manual(node_id: int, role: str) -> bool:
@@ -1494,10 +1514,11 @@ def clear_node_role_manual(node_id: int) -> str | None:
 
 def reclassify_all() -> int:
     """Re-run classification for every node. Manual pins are preserved."""
+    rules = get_classification_rules()  # fetch once, reuse for every node
     n = 0
     for node in get_fleet_nodes():
         try:
-            classify_node(node["id"])
+            classify_node(node["id"], rules=rules)
             n += 1
         except Exception:
             log.exception("classify_node failed for %s", node.get("id"))

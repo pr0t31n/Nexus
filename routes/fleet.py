@@ -166,6 +166,152 @@ def api_fleet_reclassify():
     return jsonify({"ok": True, "reclassified": n})
 
 
+# ---- Custom role management -------------------------------------------------
+
+@fleet_bp.route("/api/roles", methods=["POST"])
+def api_role_create():
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "error": "Admin required"}), 403
+    d = request.get_json(force=True, silent=True) or {}
+    name = (d.get("name") or "").strip().lower()
+    label = (d.get("label") or "").strip() or name.title()
+    if not name or not name.replace("_", "").replace("-", "").isalnum():
+        return jsonify({"ok": False, "error": "Role name must be alphanumeric (/_/-)"}), 400
+    if mdb.role_exists(name):
+        return jsonify({"ok": False, "error": f"Role '{name}' already exists"}), 409
+    rid = mdb.create_role(name, label, d.get("color", "#6b7280"),
+                          bool(d.get("show_tab", True)), int(d.get("sort_order", 100)))
+    _broadcast_fleet()
+    return jsonify({"ok": True, "id": rid})
+
+
+@fleet_bp.route("/api/roles/<name>", methods=["PUT"])
+def api_role_update(name: str):
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "error": "Admin required"}), 403
+    d = request.get_json(force=True, silent=True) or {}
+    mdb.update_role(name, **{k: d[k] for k in ("label", "color", "show_tab", "sort_order") if k in d})
+    _broadcast_fleet()
+    return jsonify({"ok": True})
+
+
+@fleet_bp.route("/api/roles/<name>", methods=["DELETE"])
+def api_role_delete(name: str):
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "error": "Admin required"}), 403
+    if not mdb.delete_role(name):
+        return jsonify({"ok": False, "error": "Cannot delete a builtin or the default role"}), 400
+    mdb.reclassify_all()
+    _broadcast_fleet()
+    return jsonify({"ok": True})
+
+
+# ---- Classification rules ---------------------------------------------------
+
+_RULE_TYPES = {"ip", "cidr", "hostname", "hostname_glob", "disc_hint"}
+
+
+def _coerce_fabric_id(v):
+    """Normalise a fabric id from JSON: '' / None / 0 → global (None); else int,
+    so it compares against node fabric ids (which are integers)."""
+    if v in (None, "", 0, "0"):
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _rule_with_fabric_name(r: dict) -> dict:
+    if r.get("fabric_id"):
+        fab = mdb.get_fabric(r["fabric_id"])
+        r["fabric_name"] = fab["name"] if fab else ("fabric " + str(r["fabric_id"]))
+    else:
+        r["fabric_name"] = ""   # global
+    return r
+
+
+@fleet_bp.route("/api/classification-rules")
+def api_rules_list():
+    rules = [_rule_with_fabric_name(r) for r in mdb.get_classification_rules()]
+    return jsonify({"rules": rules})
+
+
+@fleet_bp.route("/api/classification-rules", methods=["POST"])
+def api_rule_create():
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "error": "Admin required"}), 403
+    d = request.get_json(force=True, silent=True) or {}
+    mt = (d.get("match_type") or "").strip()
+    mv = (d.get("match_value") or "").strip()
+    if mt not in _RULE_TYPES:
+        return jsonify({"ok": False, "error": f"match_type must be one of {sorted(_RULE_TYPES)}"}), 400
+    if not mv:
+        return jsonify({"ok": False, "error": "match_value required"}), 400
+    role = (d.get("role") or "").strip()
+    do_import = bool(d.get("do_import", True))
+    if role and not mdb.role_exists(role):
+        return jsonify({"ok": False, "error": f"Unknown role '{role}'"}), 400
+    if not role and do_import:
+        return jsonify({"ok": False, "error": "A rule must set a role, or be an exclude (do_import off)"}), 400
+    fabric_id = _coerce_fabric_id(d.get("fabric_id"))
+    rid = mdb.create_classification_rule(mt, mv, role, fabric_id, do_import,
+                                         bool(d.get("enabled", True)),
+                                         int(d.get("sort_order", 100)))
+    mdb.reclassify_all()
+    _broadcast_fleet()
+    return jsonify({"ok": True, "id": rid})
+
+
+@fleet_bp.route("/api/classification-rules/<int:rule_id>", methods=["PUT"])
+def api_rule_update(rule_id: int):
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "error": "Admin required"}), 403
+    d = request.get_json(force=True, silent=True) or {}
+    allowed = {"fabric_id", "match_type", "match_value", "role",
+               "do_import", "enabled", "sort_order"}
+    updates = {k: d[k] for k in allowed if k in d}
+    if "fabric_id" in updates:
+        updates["fabric_id"] = _coerce_fabric_id(updates["fabric_id"])
+    if "match_type" in updates and updates["match_type"] not in _RULE_TYPES:
+        return jsonify({"ok": False, "error": "Bad match_type"}), 400
+    if updates.get("role") and not mdb.role_exists(updates["role"]):
+        return jsonify({"ok": False, "error": f"Unknown role '{updates['role']}'"}), 400
+    mdb.update_classification_rule(rule_id, **updates)
+    mdb.reclassify_all()
+    _broadcast_fleet()
+    return jsonify({"ok": True})
+
+
+@fleet_bp.route("/api/classification-rules/<int:rule_id>", methods=["DELETE"])
+def api_rule_delete(rule_id: int):
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "error": "Admin required"}), 403
+    mdb.delete_classification_rule(rule_id)
+    mdb.reclassify_all()
+    _broadcast_fleet()
+    return jsonify({"ok": True})
+
+
+@fleet_bp.route("/api/classification-rules/preview", methods=["POST"])
+def api_rules_preview():
+    """Dry-run the current rules (plus any posted candidate rules) against all
+    nodes, returning the role each WOULD get — without persisting."""
+    d = request.get_json(force=True, silent=True) or {}
+    extra = d.get("extra_rules") or []
+    # Give candidate rules synthetic ids so the matcher's tiebreak works, and
+    # normalise their fabric id the same way a saved rule would be.
+    for i, r in enumerate(extra):
+        r["fabric_id"] = _coerce_fabric_id(r.get("fabric_id"))
+        r.setdefault("id", 900000 + i)
+        r.setdefault("enabled", 1)
+        r.setdefault("sort_order", 50)
+        r.setdefault("do_import", 1)
+    preview = mdb.preview_classification(extra_rules=extra)
+    return jsonify({"nodes": preview,
+                    "changed": sum(1 for n in preview if n["changed"])})
+
+
 @fleet_bp.route("/api/whoami")
 def api_whoami():
     """Identify the system the caller is viewing from, by matching the client's

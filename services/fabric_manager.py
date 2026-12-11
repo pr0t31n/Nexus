@@ -290,16 +290,22 @@ class FabricManager:
         for item in discovered:
             try:
                 nid = self._resolve_node(item, fabric_id)
-                node_ids.append(nid)
+                if nid is not None:
+                    node_ids.append(nid)
             except Exception:
                 log.exception("Node resolution failed for %s on fabric %d", item, fabric_id)
         return node_ids
 
-    def _resolve_node(self, discovered: dict, fabric_id: int) -> int:
+    def _resolve_node(self, discovered: dict, fabric_id: int):
         address = discovered.get("address", "")
         hostname = discovered.get("hostname", "") or address
         tags = discovered.get("tags", {})
         metadata = discovered.get("metadata", {})
+
+        # Honour an explicit exclude rule (do_import=0): don't import this host.
+        if not mdb.node_import_allowed(address, hostname, fabric_id,
+                                       metadata.get("role", "") or ""):
+            return None
 
         conn = mdb.get_conn()
         # 1. Match by IP+fabric in node_network_addresses

@@ -243,6 +243,9 @@ class FleetDiscovery:
                         pass
 
             for ip, tool_id, port, proto, has_api, is_custom, svc_dict in hits:
+                # Honour explicit exclude rules (do_import=0) for brand-new hosts.
+                if not mdb.get_node_id_by_address(ip) and not mdb.node_import_allowed(ip, "", fab_id):
+                    continue
                 # If a node already owns this IP (e.g. SSH discovery resolved it
                 # to a real hostname on another fabric), attach to it rather than
                 # minting a second node keyed by the bare IP.

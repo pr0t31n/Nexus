@@ -918,6 +918,18 @@
         '<span class="wizard-hint">Lower = preferred for dispatch</span>' +
       '</div>';
 
+    // Default role for nodes discovered on this fabric (overrides the global
+    // default of 'fleet'; still beaten by rules and manual pins).
+    var drOpts = '<option value="">(global default)</option>';
+    for (var dr = 0; dr < _rolesCache.length; dr++)
+      drOpts += '<option value="' + _esc(_rolesCache[dr].name) + '">' + _esc(_rolesCache[dr].label) + '</option>';
+    html +=
+      '<div class="wizard-field">' +
+        '<label>Default role</label>' +
+        '<select class="form-input wizard-input" data-field="default_role" style="width:160px">' + drOpts + '</select>' +
+        '<span class="wizard-hint">Role for hosts found here, unless a rule says otherwise</span>' +
+      '</div>';
+
     // Type-specific fields. Skip any the wizard already renders itself (Name,
     // Subnets, Priority) so an adapter that also declares one — e.g. Direct LAN
     // and OpenVPN both declare "subnets" — doesn't show it a second time.
@@ -1031,6 +1043,7 @@
       var subnets = [];
       var name = '';
       var priority = 100;
+      var defaultRole = '';
 
       for (var i = 0; i < inputs.length; i++) {
         var field = inputs[i].getAttribute('data-field');
@@ -1041,6 +1054,7 @@
           continue;
         }
         if (field === 'priority') { priority = parseInt(val, 10) || 100; continue; }
+        if (field === 'default_role') { defaultRole = val; continue; }
         if (val) config[field] = val;
       }
 
@@ -1057,7 +1071,8 @@
           fabric_type: _wizardSelectedType,
           config: config,
           subnets: subnets,
-          priority: priority
+          priority: priority,
+          default_role: defaultRole
         }
       }).then(function (d) {
         if (btn) { btn.disabled = false; }
@@ -1135,6 +1150,176 @@
     });
   }
 
+  // ── Roles & Classification (settings page) ─────────────────────────
+
+  var _rolesCache = [];
+
+  function _loadClassification() {
+    if (!_$('rolesList')) return;   // only on the settings page
+    _json('/api/roles').then(function (d) {
+      _rolesCache = d.roles || [];
+      _renderRolesList();
+      _populateRoleSelect();
+    });
+    _loadRulesList();
+    _populateFabricSelect();
+  }
+
+  function _renderRolesList() {
+    var el = _$('rolesList'); if (!el) return;
+    var html = '';
+    for (var i = 0; i < _rolesCache.length; i++) {
+      var r = _rolesCache[i];
+      var del = (r.builtin || r.is_default) ? '' :
+        '<button class="btn btn-xs btn-muted" onclick="NX.deleteRole(\'' + _esc(r.name) + '\')">Remove</button>';
+      html +=
+        '<div class="role-item">' +
+          '<span class="role-swatch" style="background:' + _esc(r.color) + '"></span>' +
+          '<span class="role-item-label">' + _esc(r.label) + '</span>' +
+          '<code class="role-item-name">' + _esc(r.name) + '</code>' +
+          (r.is_default ? '<span class="badge badge-accent">default</span>' : '') +
+          (r.builtin ? '<span class="classif-source">builtin</span>' : '') +
+          del +
+        '</div>';
+    }
+    el.innerHTML = html || '<div class="empty-state-inline">No roles.</div>';
+  }
+
+  function _populateRoleSelect() {
+    var sel = _$('ruleRole'); if (!sel) return;
+    var html = '<option value="">(exclude — no role)</option>';
+    for (var i = 0; i < _rolesCache.length; i++)
+      html += '<option value="' + _esc(_rolesCache[i].name) + '">' + _esc(_rolesCache[i].label) + '</option>';
+    sel.innerHTML = html;
+  }
+
+  function _populateFabricSelect() {
+    var sel = _$('ruleFabric'); if (!sel) return;
+    _json('/api/fabrics').then(function (d) {
+      var fabs = d.fabrics || [];
+      var html = '<option value="">Global (any fabric)</option>';
+      for (var i = 0; i < fabs.length; i++)
+        html += '<option value="' + fabs[i].id + '">' + _esc(fabs[i].name) + '</option>';
+      sel.innerHTML = html;
+    }).catch(function () {});
+  }
+
+  function _loadRulesList() {
+    var el = _$('rulesList'); if (!el) return;
+    _json('/api/classification-rules').then(function (d) {
+      var rules = d.rules || [];
+      if (!rules.length) {
+        el.innerHTML = '<div class="empty-state-inline">No rules — every node falls to the fabric or global default.</div>';
+        return;
+      }
+      var rows = '';
+      for (var i = 0; i < rules.length; i++) {
+        var r = rules[i];
+        var action = r.do_import
+          ? ('&rarr; ' + _esc(r.role || '?'))
+          : '<span style="color:var(--danger,#ef4444)">exclude</span>';
+        rows +=
+          '<tr>' +
+            '<td>' + _esc(r.fabric_name || 'Global') + '</td>' +
+            '<td>' + _esc(r.match_type) + '</td>' +
+            '<td><code>' + _esc(r.match_value) + '</code></td>' +
+            '<td>' + action + '</td>' +
+            '<td>' + (r.enabled ? 'on' : 'off') + '</td>' +
+            '<td><button class="btn btn-xs btn-muted" onclick="NX.deleteRule(' + r.id + ')">Delete</button></td>' +
+          '</tr>';
+      }
+      el.innerHTML =
+        '<table class="tbl"><thead><tr><th>Scope</th><th>Match</th><th>Value</th>' +
+        '<th>Role</th><th>On</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>';
+    });
+  }
+
+  function _addRole() {
+    var name = (_$('newRoleName').value || '').trim();
+    var label = (_$('newRoleLabel').value || '').trim();
+    var color = _$('newRoleColor').value || '#6b7280';
+    if (!name) { _toast('Role name required', 'err'); return; }
+    _json('/api/roles', { method: 'POST', body: { name: name, label: label, color: color } })
+      .then(function () {
+        _toast('Role added', 'ok');
+        _$('newRoleName').value = ''; _$('newRoleLabel').value = '';
+        _loadClassification();
+      })
+      .catch(function (e) { _toast(e.message || 'Failed', 'err'); });
+  }
+
+  function _deleteRole(name) {
+    if (!window.confirm('Remove role "' + name + '"? Nodes and rules using it move to the default role.')) return;
+    _json('/api/roles/' + encodeURIComponent(name), { method: 'DELETE' })
+      .then(function () { _toast('Role removed', 'ok'); _loadClassification(); })
+      .catch(function (e) { _toast(e.message || 'Failed', 'err'); });
+  }
+
+  function _ruleFromForm() {
+    return {
+      fabric_id: _$('ruleFabric').value || null,
+      match_type: _$('ruleType').value,
+      match_value: (_$('ruleValue').value || '').trim(),
+      role: _$('ruleRole').value,
+      do_import: _$('ruleImport').checked
+    };
+  }
+
+  function _addRule() {
+    var body = _ruleFromForm();
+    if (!body.match_value) { _toast('Match value required', 'err'); return; }
+    _json('/api/classification-rules', { method: 'POST', body: body })
+      .then(function () {
+        _toast('Rule added & applied', 'ok');
+        _$('ruleValue').value = '';
+        _loadRulesList();
+        if (_$('rulePreviewTable')) _$('rulePreviewTable').innerHTML = '';
+      })
+      .catch(function (e) { _toast(e.message || 'Failed', 'err'); });
+  }
+
+  function _deleteRule(id) {
+    _json('/api/classification-rules/' + id, { method: 'DELETE' })
+      .then(function () { _toast('Rule deleted', 'ok'); _loadRulesList(); })
+      .catch(function (e) { _toast(e.message || 'Failed', 'err'); });
+  }
+
+  function _reclassifyNow() {
+    _json('/api/fleet/reclassify', { method: 'POST' })
+      .then(function (r) { _toast('Reclassified ' + (r.reclassified || 0) + ' nodes', 'ok'); })
+      .catch(function (e) { _toast(e.message || 'Failed', 'err'); });
+  }
+
+  function _previewRules() {
+    // If the add-rule form has a value, preview the effect of ADDING that rule;
+    // otherwise just show how the current rules classify the fleet.
+    var extra = [];
+    var mv = (_$('ruleValue').value || '').trim();
+    if (mv) { var r = _ruleFromForm(); r.sort_order = 50; extra.push(r); }
+    _json('/api/classification-rules/preview', { method: 'POST', body: { extra_rules: extra } })
+      .then(function (d) {
+        var nodes = d.nodes || [];
+        _$('rulePreview').textContent =
+          (d.changed || 0) + ' of ' + nodes.length + ' nodes would change' +
+          (mv ? ' (including the unsaved rule above)' : '');
+        var rows = '';
+        for (var i = 0; i < nodes.length; i++) {
+          var n = nodes[i];
+          rows +=
+            '<tr' + (n.changed ? ' style="font-weight:700"' : '') + '>' +
+              '<td>' + _esc(n.hostname) + '</td>' +
+              '<td>' + _esc(n.current || '-') + '</td>' +
+              '<td>' + (n.changed ? '&rarr; ' : '') + _esc(n.predicted) + '</td>' +
+              '<td>' + _esc(n.source) + '</td>' +
+            '</tr>';
+        }
+        _$('rulePreviewTable').innerHTML =
+          '<table class="tbl"><thead><tr><th>Host</th><th>Now</th><th>Would be</th>' +
+          '<th>Via</th></tr></thead><tbody>' + rows + '</tbody></table>';
+      })
+      .catch(function (e) { _toast(e.message || 'Failed', 'err'); });
+  }
+
   // ── Init ───────────────────────────────────────────────────────────
 
   function _init() {
@@ -1169,6 +1354,13 @@
     closeFabricWizard:  _closeFabricWizard,
     wizardNext:         _wizardNext,
     sessionContinue:    _sessionContinue,
+    loadClassification: _loadClassification,
+    addRole:            _addRole,
+    deleteRole:         _deleteRole,
+    addRule:            _addRule,
+    deleteRule:         _deleteRule,
+    reclassifyNow:      _reclassifyNow,
+    previewRules:       _previewRules,
   };
 
 })();

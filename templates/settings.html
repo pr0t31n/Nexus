@@ -85,6 +85,48 @@
     </div>
   </div>
 
+  <!-- Roles & classification -->
+  <div class="card card-wide">
+    <div class="card-header">
+      Roles &amp; Classification
+      <button class="btn btn-sm btn-muted" onclick="NX.reclassifyNow()" style="margin-left:auto">Reclassify now</button>
+    </div>
+    <div class="card-body">
+      <h4 class="subhead">Roles</h4>
+      <p class="hint-text">The fleet view shows one tab per role. <strong>Fleet</strong> is the default role for newly discovered nodes.</p>
+      <div id="rolesList" class="roles-list"></div>
+      <div class="role-add-row">
+        <input id="newRoleName" class="form-input" placeholder="name (e.g. sensor)" style="max-width:160px">
+        <input id="newRoleLabel" class="form-input" placeholder="Label" style="max-width:160px">
+        <input id="newRoleColor" class="form-input" type="color" value="#6b7280" style="max-width:56px;padding:2px">
+        <button class="btn btn-sm btn-accent" onclick="NX.addRole()">Add role</button>
+      </div>
+
+      <h4 class="subhead" style="margin-top:22px">Classification rules</h4>
+      <p class="hint-text">Rules assign a role to discovered nodes. Most specific wins: exact IP &gt; hostname &gt; CIDR &gt; hostname glob &gt; discovery hint. A rule scoped to a fabric only matches addresses on that fabric; Global matches any. A manual pin on a node overrides every rule. Turn off <em>import</em> to exclude matching hosts entirely.</p>
+      <div id="rulesList"></div>
+      <div class="rule-add-grid">
+        <select id="ruleFabric" class="form-input"><option value="">Global (any fabric)</option></select>
+        <select id="ruleType" class="form-input">
+          <option value="ip">IP</option>
+          <option value="cidr">CIDR</option>
+          <option value="hostname">Hostname</option>
+          <option value="hostname_glob">Hostname glob</option>
+          <option value="disc_hint">Discovery hint</option>
+        </select>
+        <input id="ruleValue" class="form-input" placeholder="value — 10.10.240.2/31 or pizzapi or pepper*">
+        <select id="ruleRole" class="form-input"></select>
+        <label class="rule-import"><input type="checkbox" id="ruleImport" checked> import</label>
+        <button class="btn btn-sm btn-accent" onclick="NX.addRule()">Add rule</button>
+      </div>
+      <div class="rule-preview-row">
+        <button class="btn btn-sm btn-muted" onclick="NX.previewRules()">Preview effect on current fleet</button>
+        <span id="rulePreview" class="classif-source"></span>
+      </div>
+      <div id="rulePreviewTable"></div>
+    </div>
+  </div>
+
   <!-- Audit log -->
   <div class="card card-wide">
     <div class="card-header">Audit Log</div>
@@ -121,6 +163,7 @@ document.addEventListener('DOMContentLoaded', function() {
   NX.loadSettings();
   NX.loadAudit();
   NX.loadFabrics();
+  NX.loadClassification();
 });
 </script>
 {% endblock %}

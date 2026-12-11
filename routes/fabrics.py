@@ -62,6 +62,7 @@ def api_fabric_create():
         config_enc=_encrypt_config(config_enc),
         priority=int(data.get("priority", 100)),
         probe_interval=int(data.get("probe_interval", 300)),
+        default_role=str(data.get("default_role", "")).strip(),
     )
     mdb.audit("fabric_create", f"Created fabric '{name}' ({ftype})",
               username=session.get("username", "system"),
@@ -119,12 +120,14 @@ def api_fabric_update(fabric_id: int):
         updates["config"] = json.dumps(config_public)
         updates["config_enc"] = _encrypt_config(config_enc)
 
-    for key in ("priority", "probe_interval", "enabled"):
+    for key in ("priority", "probe_interval", "enabled", "default_role"):
         if key in data:
             updates[key] = data[key]
 
     if updates:
         mdb.update_fabric(fabric_id, **updates)
+        if "default_role" in updates:
+            mdb.reclassify_all()
 
     mdb.audit("fabric_update", f"Updated fabric '{f['name']}'",
               username=session.get("username", "system"),
