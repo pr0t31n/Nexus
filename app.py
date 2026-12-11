@@ -41,8 +41,22 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 
 # Database + credential store
 _DB_PATH = NEXUS_DIR / "nexus.db"
-mdb.init_db(_DB_PATH)
-credential_store.init_credential_store(NEXUS_DIR)
+
+
+def _bootstrap():
+    """Initialise the database + credential store.
+
+    Kept out of module scope so that merely importing app.py has no side
+    effects — no DB files created, no WAL write-lock taken. Importing for
+    tests, tooling or introspection is now safe, and a second process can no
+    longer contend with the live daemon's database just by importing. Nexus
+    launches via `python3 app.py` (systemd/launchd), so this runs from
+    __main__ before any service thread starts; init_db() is idempotent, and no
+    module-scope code (blueprints, service singletons) touches the DB until a
+    request or a service .start(), both of which happen after this call.
+    """
+    mdb.init_db(_DB_PATH)
+    credential_store.init_credential_store(NEXUS_DIR)
 
 # Register blueprints
 from routes.admin import admin_bp
@@ -399,6 +413,7 @@ if __name__ == "__main__":
     print(f"  Nexus — Network Fabric System  v{VERSION}")
     print(f"  https://0.0.0.0:{NEXUS_PORT}")
     print("=" * 56)
+    _bootstrap()
     _fabric_manager.start()
     _fleet_discovery.start()
     _ssh_terminal.start()
