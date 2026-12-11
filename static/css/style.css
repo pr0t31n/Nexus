@@ -2873,6 +2873,7 @@ a:hover { color: var(--accent-hover); }
    change_password.html but missing from the stylesheet, leaving the auth
    pages unstyled (raw form on a themed background). */
 .auth-page {
+  flex: 1 1 100%;   /* body is display:flex (app sidebar layout); fill the row so the card centers */
   min-height: 100vh;
   display: flex;
   align-items: center;
