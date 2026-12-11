@@ -388,8 +388,6 @@ class PortMonitor:
                     process_user=entry.get("process_user", ""),
                     process_binary=entry.get("process_binary", ""),
                     binary_hash=entry.get("binary_hash", ""),
-                    first_seen=now,
-                    last_seen=now,
                     arsenal_tool_match=entry.get("arsenal_tool_match", ""),
                     firewall_allowed=entry.get("firewall_allowed"),
                 )

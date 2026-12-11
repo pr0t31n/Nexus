@@ -35,6 +35,12 @@ def get_conn() -> sqlite3.Connection:
         conn = sqlite3.connect(str(_DB_PATH), check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
+        # Wait up to 5s for a held write lock instead of failing instantly with
+        # "database is locked". The DB is WAL (single writer) and several
+        # background monitor threads write concurrently with request handlers;
+        # without a busy_timeout a colliding write (e.g. the login audit record)
+        # raises sqlite3.OperationalError and 500s the request. Per-connection.
+        conn.execute("PRAGMA busy_timeout=5000")
         _local.conn = conn
     return conn
 
